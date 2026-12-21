@@ -1,0 +1,47 @@
+{
+  "name": "MPCrumble",
+  "manufacturer": "transistor2441",
+  "version": "1.0.0",
+  "sdk-version": "1.2",
+  "format": "vst2",
+  "kind": "effect",
+  "uid": "CJ1n",
+  "numInputs": 2,
+  "numOutputs": 2,
+  "category": "Effect",
+  "shortName": "MPCrumble",
+  "knobs": [
+    {
+      "parameter": 4,
+      "label": "Preset"
+    },
+    {
+      "parameter": 1,
+      "label": "Rumble"
+    },
+    {
+      "parameter": 32,
+      "label": "Time"
+    }
+  ],
+  "shiftKnobs": [
+    {
+      "parameter": 12,
+      "label": "Duck"
+    },
+    {
+      "parameter": 30,
+      "label": "Tone"
+    },
+    {
+      "parameter": 22,
+      "label": "Drive"
+    }
+  ],
+  "file32": "VST/mpcrumble-arm32.so",
+  "file64": "VST/mpcrumble-arm64.so",
+  "description": "Techno rumble generator: detects the kick, follows its pitch and builds a ducked rumble from 4 slots of 11 modules (reverb, swell, echo, tuned subs, FM, comb loops, folder, frequency shift, grains). 16 presets switchable live, also from MIDI through MPCrumble Ctrl.",
+  "author": "transistor2441",
+  "url": "https://github.com/transistor2441/MPCrumble",
+  "license": "MIT"
+}

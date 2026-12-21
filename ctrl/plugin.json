@@ -1,0 +1,18 @@
+{
+  "name": "MPCrumble Ctrl",
+  "manufacturer": "transistor2441",
+  "version": "1.0.0",
+  "sdk-version": "1.2",
+  "format": "vst2",
+  "kind": "instrument",
+  "uid": "CrQ0",
+  "numInputs": 0,
+  "numOutputs": 2,
+  "category": "Synth",
+  "file32": "VST/mpcrumble-ctrl-arm32.so",
+  "file64": "VST/mpcrumble-ctrl-arm64.so",
+  "description": "Silent MIDI remote for MPCrumble: notes, program changes or a CC on this track recall MPCrumble presets live (links A-D).",
+  "author": "transistor2441",
+  "url": "https://github.com/transistor2441/MPCrumble",
+  "license": "MIT"
+}

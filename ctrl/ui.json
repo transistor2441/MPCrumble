@@ -1,0 +1,22 @@
+{
+  "kit": "amber",
+  "qlinkGroups": "columns",
+  "pages": [
+    { "name": "MIDI",
+      "controls": [
+        { "param": "Channel", "widget": "knob", "overlay": "menu" },
+        { "param": "Notes", "widget": "switch" },
+        { "param": "Prog Chg", "widget": "switch" },
+        { "param": "CC", "widget": "switch" },
+        { "param": "Link", "widget": "knob", "overlay": "menu" },
+        { "param": "Base Note", "widget": "knob", "overlay": "menu", "visibleWhen": { "param": "Notes", "choice": "On" } },
+        "empty",
+        { "param": "CC Number", "widget": "knob", "overlay": "menu", "visibleWhen": { "param": "CC", "choice": "On" } },
+        { "param": "Last", "widget": "knob", "overlay": "menu" },
+        "empty",
+        "empty",
+        { "param": "CC Mode", "widget": "switch", "visibleWhen": { "param": "CC", "choice": "On" } },
+        "empty", "empty", "empty", "empty"
+      ] }
+  ]
+}

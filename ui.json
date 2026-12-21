@@ -1,0 +1,93 @@
+{
+  "kit": "amber",
+  "qlinkGroups": "columns",
+  "pages": [
+    { "name": "MAIN",
+      "controls": [
+        { "param": "Preset", "widget": "knob", "overlay": "menu" },
+        { "param": "Rumble", "widget": "fader" },
+        { "param": "Sens", "widget": "knob" },
+        { "param": "Pump", "widget": "knob" },
+
+        { "param": "Change At", "widget": "switch" },
+        { "param": "Kick", "widget": "fader" },
+        { "param": "Tune", "widget": "switch" },
+        { "param": "Swell", "widget": "knob" },
+
+        { "param": "Link", "widget": "knob", "overlay": "menu" },
+        { "param": "Output", "widget": "fader" },
+        { "param": "Note", "widget": "knob", "overlay": "menu", "visibleWhen": { "param": "Tune", "choice": "Manual" } },
+        { "param": "Ceiling", "widget": "knob" },
+
+        { "param": "Store", "widget": "switch" },
+        { "param": "Solo", "widget": "switch" },
+        { "param": "Pitch", "widget": "knob", "polarity": "bipolar" },
+        "empty"
+      ] },
+    { "name": "SLOT 1-2",
+      "controls": [
+        { "param": "1 Module", "widget": "knob", "overlay": "menu" },
+        { "param": "1 Time", "widget": "knob" },
+        { "param": "2 Module", "widget": "knob", "overlay": "menu" },
+        { "param": "2 Time", "widget": "knob" },
+        { "param": "1 Level", "widget": "fader" },
+        { "param": "1 Offbeat", "widget": "knob" },
+        { "param": "2 Level", "widget": "fader" },
+        { "param": "2 Offbeat", "widget": "knob" },
+        { "param": "1 Tone", "widget": "knob" },
+        { "param": "1 Groove", "widget": "switch" },
+        { "param": "2 Tone", "widget": "knob" },
+        { "param": "2 Groove", "widget": "switch" },
+        { "param": "1 Char", "widget": "knob" },
+        "empty",
+        { "param": "2 Char", "widget": "knob" },
+        "empty"
+      ] },
+    { "name": "SLOT 3-4",
+      "controls": [
+        { "param": "3 Module", "widget": "knob", "overlay": "menu" },
+        { "param": "3 Time", "widget": "knob" },
+        { "param": "4 Module", "widget": "knob", "overlay": "menu" },
+        { "param": "4 Time", "widget": "knob" },
+        { "param": "3 Level", "widget": "fader" },
+        { "param": "3 Offbeat", "widget": "knob" },
+        { "param": "4 Level", "widget": "fader" },
+        { "param": "4 Offbeat", "widget": "knob" },
+        { "param": "3 Tone", "widget": "knob" },
+        { "param": "3 Groove", "widget": "switch" },
+        { "param": "4 Tone", "widget": "knob" },
+        { "param": "4 Groove", "widget": "switch" },
+        { "param": "3 Char", "widget": "knob" },
+        "empty",
+        { "param": "4 Char", "widget": "knob" },
+        "empty"
+      ] },
+    { "name": "DUCK",
+      "controls": [
+        { "param": "Duck Src", "widget": "knob", "overlay": "menu" },
+        { "param": "Curve", "widget": "switch" },
+        "empty", "empty",
+        { "param": "Depth", "widget": "knob" },
+        { "param": "Swing", "widget": "knob" },
+        "empty", "empty",
+        { "param": "Hold", "widget": "knob" },
+        { "param": "Phase", "widget": "knob", "polarity": "bipolar" },
+        "empty", "empty",
+        { "param": "Release", "widget": "knob" },
+        "empty", "empty", "empty"
+      ] },
+    { "name": "MASTER",
+      "controls": [
+        { "param": "Bass Mono", "widget": "knob" },
+        { "param": "Drive", "widget": "knob" },
+        "empty", "empty",
+        { "param": "Sub Cut", "widget": "knob" },
+        { "param": "Glue", "widget": "knob" },
+        "empty", "empty",
+        { "param": "Tilt", "widget": "knob", "polarity": "bipolar" },
+        "empty", "empty", "empty",
+        { "param": "Width", "widget": "knob" },
+        "empty", "empty", "empty"
+      ] }
+  ]
+}
