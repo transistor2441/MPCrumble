@@ -49,7 +49,7 @@ namespace {
 
 constexpr int kSlots = 4;
 constexpr int kPresets = 16;
-constexpr int kExtras = 24;    // browser-only factory sounds (.xpl), not in the live bank
+constexpr int kExtras = 40;    // browser-only factory sounds (.xpl), not in the live bank
 
 // Parameter order is permanent once a project exists. Append new parameters at the end.
 enum ParamIndex
@@ -105,14 +105,22 @@ const char* kPresetNames[kPresets] = {
     "Roller", "Deep Roll", "Offbeat Pump", "Swell", "Hypno Echo", "Industrial", "Kessel", "Sub Heavy",
     "Reese", "FM Drone", "Grain Fog", "Drift", "Gallop", "Walzwerk", "Dub Space", "Full Stack" };
 
+// Factory folders, by musical use (the MPC's preset browser shows them as folders).
+[[maybe_unused]] const char* kPresetFolders[kPresets] = {
+    "Driving", "Deep", "Groove", "Deep", "Hypnotic", "Industrial", "Hypnotic", "Driving",
+    "Industrial", "Texture", "Texture", "Hypnotic", "Groove", "Industrial", "Deep", "Driving" };
 [[maybe_unused]] const char* kExtraNames[kExtras] = {   // used by presets.json generation (tests/harness.cpp)
     "Warehouse", "Berghain Low", "Acid Rumble", "Tribal Roll", "Shuffle", "Sub Pulse", "Octave Stack", "Bell Drone",
     "Reese Roller", "Hypno Kessel", "Dust Cloud", "Barber Pole", "Shredder", "Underwater", "Reverse Wash", "Peak Time",
-    "Gated Room", "Chopped Wash", "Rolling Low", "Octave Roller", "Acid Line", "Backwards", "Dub Tape", "Worn Tape" };
+    "Gated Room", "Chopped Wash", "Rolling Low", "Octave Roller", "Acid Line", "Backwards", "Dub Tape", "Worn Tape",
+    "Fog Bank", "Tape Space", "Spiral", "Loop Machine", "Pulse Field", "Steamroller", "Floor Filler", "Engine Room",
+    "Grinder", "Rust", "Concrete", "Triplet Pump", "Skipping Stone", "Fifth Roller", "Minor Groove", "Glass Cloud" };
 [[maybe_unused]] const char* kExtraFolders[kExtras] = {
-    "Classic", "Classic", "Pump", "Pump", "Pump", "Pump", "Tuned", "Tuned",
-    "Tuned", "Tuned", "Texture", "Texture", "Texture", "Texture", "Classic", "Classic",
-    "Pattern", "Pattern", "Pattern", "Pattern", "Pattern", "Texture", "Texture", "Texture" };
+    "Driving", "Driving", "Bassline", "Groove", "Groove", "Driving", "Hypnotic", "Texture",
+    "Industrial", "Hypnotic", "Texture", "Hypnotic", "Industrial", "Deep", "Deep", "Driving",
+    "Groove", "Groove", "Bassline", "Bassline", "Bassline", "Deep", "Deep", "Industrial",
+    "Deep", "Deep", "Hypnotic", "Hypnotic", "Hypnotic", "Driving", "Driving", "Driving",
+    "Industrial", "Industrial", "Industrial", "Groove", "Groove", "Bassline", "Bassline", "Texture" };
 
 const char* kNoteNames[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
 
@@ -127,7 +135,7 @@ public:
         i.name = "MPCrumble";
         i.vendor = "transistor2441";
         i.uniqueId = MPC_FOURCC('C', 'J', '1', 'n');   // == "uid" in plugin.json
-        i.version = 1200;
+        i.version = 1300;
         i.isInstrument = false;
         i.numInputs = 2;
         i.numOutputs = 2;
@@ -142,9 +150,9 @@ public:
         std::vector<std::string> presetChoices(kPresetNames, kPresetNames + kPresets);
         std::vector<std::string> modules(rumble::moduleNames(), rumble::moduleNames() + rumble::kNumModules);
 
-        addParam(floatParam ("out",      "Output",    -24.0f, 12.0f, 0.0f, "dB", 1));
+        addParam(floatParam ("out",      "Output",    -36.0f, 12.0f, 0.0f, "dB", 1));   // v1.3: -36..+12 like Rumble and Kick
         addParam(floatParam ("rumble",   "Rumble",    -36.0f, 12.0f, 0.0f, "dB", 1));
-        addParam(floatParam ("kick",     "Kick",      -36.0f, 6.0f, 0.0f, "dB", 1));
+        addParam(floatParam ("kick",     "Kick",      -36.0f, 12.0f, 0.0f, "dB", 1));   // v1.3: was -36..+6
         addParam(boolParam  ("solo",     "Solo",      false));
         addParam(choiceParam("preset",   "Preset",    presetChoices, 0));
         addParam(choiceParam("changeat", "Change At", {"Now", "Kick", "Beat", "Bar"}, 1));
@@ -217,7 +225,7 @@ public:
         duckEnv_ = 1.0f; duckGain_ = 1.0f; duckT_ = 1e9f; limGain_ = 1.0f; glueEnv_ = 0.0f; glueGain_ = 1.0f;
         prevGridPos_ = -1.0; tunedHz_ = 55.0f;
         rumbleGain_.snap(dbToGain(get(kRumble))); kickGain_.snap(dbToGain(get(kKick)));
-        outGain_.snap(dbToGain(get(kOutput)));
+        outGain_.snap(get(kOutput) <= -35.9f ? 0.0f : dbToGain(get(kOutput)));
         // The parameters just loaded are the truth: remember them without recalling anything.
         lastPresetParam_ = getInt(kPreset);
         pendingPreset_ = -1;
@@ -277,7 +285,7 @@ public:
         const float rv = get(kRumble), kv = get(kKick);
         rumbleGain_.setTarget(rv <= -35.9f ? 0.0f : dbToGain(rv));
         kickGain_.setTarget(getBool(kSolo) || kv <= -35.9f ? 0.0f : dbToGain(kv));
-        outGain_.setTarget(dbToGain(get(kOutput)));
+        outGain_.setTarget(get(kOutput) <= -35.9f ? 0.0f : dbToGain(get(kOutput)));
 
         const int duckSrc = getInt(kDuckSrc);
         const float duckDepth = get(kDuckDepth) * 0.01f;
@@ -470,7 +478,7 @@ public:
     {
         char buf[32];
         if (index == kMonoFreq && v < 20.0f) { out = "Off"; return true; }
-        if ((index == kRumble || index == kKick) && v <= -35.9f) { out = "-inf"; return true; }
+        if ((index == kRumble || index == kKick || index == kOutput) && v <= -35.9f) { out = "-inf"; return true; }
         if (index == kTuneNote)
         {
             const int n = (int)std::lround(v);
@@ -574,7 +582,6 @@ private:
         defs[15] = D({ { kVerb, -2,  280,  40, 50, 0, false }, { kFund, -10, 180, 20, 30, 0, false },
                        { kPuls, -6,  350,  45, 40, 0, true }, { kSog, -6, 300, 40, 45, 0, false } });
         defs[15].pump = 40; defs[15].glue = 25;
-        defs[8].rumble = 2.5f; defs[12].rumble = 3.5f; defs[14].rumble = 2.5f;   // loudness trims
 
         // v1.1: 16 more factory sounds. They live only in the MPC's preset browser (.xpl), not in the live bank:
         // load one, then STORE it into a slot. Extra n opens on slot n, the slot STORE would write it to.
@@ -612,9 +619,6 @@ private:
         ex[15] = D({ { kVerb,   -2,  300,  50, 50, 0, false }, { kFund, -8, 180, 30, 30, 0, false },
                      { kPuls,   -6,  400,  55, 40, 0, true }, { kWalze, -9, 600, 60, 40, 0, false } });      // Peak Time
         ex[15].pump = 35; ex[15].glue = 40; ex[15].drive = 40;
-        // loudness trims, measured with the test kick (solo RMS near -11 dB)
-        ex[2].rumble = -1.5f; ex[3].rumble = 4.0f; ex[4].rumble = 4.0f; ex[5].rumble = 7.0f; ex[7].rumble = -5.0f;
-        ex[9].rumble = -1.5f; ex[11].rumble = -2.0f; ex[13].rumble = -3.0f; ex[14].rumble = 7.0f;
         // v1.2: the pattern and tape engines. Time picks the pattern: (index + 0.5) / 8 * 100.
         //                    module    level  tone  char  time  off  grv
         ex[16] = D({ { kGate,     0,  260,  60,  6, 0, false }, { kFund, -9, 170, 20, 30, 0, false } });     // Gated Room
@@ -631,7 +635,38 @@ private:
         ex[22].rel = 300; ex[22].width = 120;
         ex[23] = D({ { kTape,     0,  350,  90, 42, 0, true }, { kGate, -6, 300, 45, 94, 0, false } });      // Worn Tape
         ex[23].pump = 40; ex[23].drive = 30;
-        ex[17].rumble = -2.0f; ex[20].rumble = 2.5f; ex[21].rumble = -1.5f; ex[22].rumble = -1.5f; ex[23].rumble = -3.0f;
+        // v1.3
+        //                    module    level  tone  char  time  off  grv
+        ex[24] = D({ { kVerb,     0,  150,  15, 90, 0, false }, { kSog, -6, 200, 40, 70, 0, false } });       // Fog Bank
+        ex[24].rel = 360; ex[24].drive = 5;
+        ex[25] = D({ { kTape,     0,  220,  25, 92, 0, false }, { kVerb, -8, 160, 20, 70, 0, false } });      // Tape Space
+        ex[25].rel = 340; ex[25].width = 120;
+        ex[26] = D({ { kDrift,    0,  350,  30, 70, 0, false }, { kPuls, -6, 300, 35, 58, 0, false } });      // Spiral
+        ex[26].width = 130;
+        ex[27] = D({ { kKessel,   0,  300,  40, 70, 0, false }, { kGate, -4, 280, 50, 69, 0, false } });      // Loop Machine
+        ex[28] = D({ { kPuls,     0,  360,  50, 58, 0, false }, { kGate, -5, 300, 40, 56, 0, false } });      // Pulse Field
+        ex[29] = D({ { kVerb,     0,  320,  70, 55, 0, false }, { kFund, -6, 180, 30, 35, 0, false } });      // Steamroller
+        ex[29].drive = 55; ex[29].glue = 35;
+        ex[30] = D({ { kVerb,     0,  260,  40, 50, 0, false }, { kPull, -5, 160, 40, 50, 0, true } });       // Floor Filler
+        ex[30].pump = 45; ex[30].swell = 40;
+        ex[31] = D({ { kWalze,    0,  400,  40, 50, 0, false }, { kVerb, -4, 260, 40, 45, 0, false },
+                     { kFund,    -8,  170,  20, 30, 0, false } });                                             // Engine Room
+        ex[32] = D({ { kWalze,    0,  700,  85, 50, 0, false }, { kTape, -6, 500, 80, 42, 0, false } });      // Grinder
+        ex[32].drive = 60;
+        ex[33] = D({ { kTape,     0,  500,  95, 42, 0, false }, { kDrift, -6, 400, 60, 40, 0, false } });     // Rust
+        ex[33].drive = 40;
+        ex[34] = D({ { kVerb,     0,  600,  95, 40, 0, false }, { kKessel, -6, 350, 70, 60, 0, false } });    // Concrete
+        ex[34].drive = 70; ex[34].glue = 30;
+        ex[35] = D({ { kGate,     0,  280,  55, 81, 0, false }, { kFund, -9, 170, 20, 30, 0, false } });      // Triplet Pump
+        ex[35].duckSrc = 5; ex[35].rel = 140;
+        ex[36] = D({ { kRoll,     0,  240,  30, 94, 0, false }, { kGate, -4, 260, 45, 6, 0, false } });       // Skipping Stone
+        ex[37] = D({ { kRoll,     0,  260,  40, 56, 0, false }, { kVerb, -9, 200, 25, 40, 0, false } });      // Fifth Roller
+        ex[38] = D({ { kRoll,     0,  300,  50, 69, 0, false }, { kReverse, -6, 260, 40, 60, 0, false } });   // Minor Groove
+        ex[39] = D({ { kGrain,    0,  900,  90, 20, 0, false }, { kDrift, -6, 500, 70, 40, 0, false } });     // Glass Cloud
+        ex[39].width = 150;
+        // Levels: the rumble/kick balance of v1.0 (Rumble 0 dB). Only sounds outside the v1.0 range
+        // (solo RMS -8.5 .. -15.6 dB with the test kick) are brought back to its edge.
+        ex[7].rumble = -2.5f; ex[13].rumble = -1.0f; ex[5].rumble = 3.5f; ex[14].rumble = 4.0f;
 
         auto values = [&](const Def& d, int slot) {
             std::vector<float> v((size_t)numParams());

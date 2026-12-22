@@ -1,4 +1,4 @@
-# MPCrumble v1.2
+# MPCrumble v1.3
 
 Générateur de rumble techno pour MPC, en **effet d'insert** sur la piste du kick. Il détecte les kicks, suit leur hauteur, et construit un rumble à partir de 4 slots en parallèle (15 modules), ducké sous chaque kick, mono dans le grave, limité. Le kick passe intact (niveau `Kick`). Inspiré des possibilités de Rumble Forge (Kreuzberg Audio), écrit de zéro.
 
@@ -43,7 +43,7 @@ Trois niveaux, du plus rapide au plus durable :
 |---|---|---|
 | Banque live (16 slots) | Choisir un slot avec `Preset`, régler, puis **STORE** : le son entre dans le slot. **RESTORE** remet le son d'usine du slot. | Dans le projet MPC, et dans tout preset utilisateur enregistré ensuite |
 | Preset utilisateur MPC | Le menu de presets de la MPC → enregistrer. La MPC écrit un `.xpl` dans son dossier `Plugin Presets` (banque *User*). Il contient le son courant **et** la banque live des 16 slots, si elle a été modifiée. | Sur le disque de la MPC, réutilisable dans tous les projets |
-| Presets d'usine | **40 sons** rangés en dossiers Classic, Pump, Tuned, Texture et Pattern (banque *Factory*) : les 16 de la banque live, plus 24 qu'on ne trouve que dans le navigateur (Warehouse, Berghain Low, Acid Rumble, Tribal Roll, Shuffle, Sub Pulse, Octave Stack, Bell Drone, Reese Roller, Hypno Kessel, Dust Cloud, Barber Pole, Shredder, Underwater, Reverse Wash, Peak Time, et pour les moteurs de la v1.2 Gated Room, Chopped Wash, Rolling Low, Octave Roller, Acid Line, Backwards, Dub Tape, Worn Tape). Pour en jouer un en live, charge-le puis STORE dans un slot : le knob `Preset` indique le slot qu'il occupera. | Dans `Presets/` du dossier du plugin |
+| Presets d'usine | **56 sons** classés par usage en 7 dossiers (banque *Factory*) : **Driving** (rumble de peak time), **Deep** (dub, profond, réverbes longues), **Hypnotic** (boucles, échos, glissements), **Industrial** (saturé, broyé), **Groove** (pompe, swing, gates), **Bassline** (lignes ROLL accordées), **Texture** (grains, drones). Les 16 premiers sont ceux de la banque live ; les 40 autres ne sont que dans le navigateur. Pour en jouer un en live, charge-le puis STORE dans un slot : le knob `Preset` indique le slot qu'il occupera. | Dans `Presets/` du dossier du plugin |
 
 Charger un preset d'usine, ou un preset utilisateur enregistré avant tout STORE, change le son mais **laisse la banque live telle qu'elle est**. Charger un preset utilisateur qui contient une banque modifiée remplace la banque. Un preset MPC est un état complet du plugin : il rappelle aussi Output, Kick, Link et Change At tels qu'ils étaient à l'enregistrement.
 
@@ -51,7 +51,7 @@ Pour transformer des presets enregistrés sur la MPC en presets d'usine du plugi
 
 ## Pages
 
-- **MAIN** : Preset, Change At, Link, Store · Rumble, Kick, Output, Solo · Sens, Tune (Auto/Manual), Note, Pitch · Pump, Swell, Ceiling, Restore.
+- **MAIN** : Preset, Change At, Link, Store · Rumble, Kick, Output (même plage −inf…+12 dB pour les trois), Solo · Sens, Tune (Auto/Manual), Note, Pitch · Pump, Swell, Ceiling, Restore.
 - **SLOT 1-2 / SLOT 3-4** : par slot, Module, Level, Tone (passe-bas de sortie), Char, Time, Offbeat (retard jusqu'à ½ temps), Groove (pompe au tempo).
 - **DUCK** : source (Off, Kick, 1/4, 1/8, 1/16, 1/8T, 1/16T), Depth, Hold, Release, Curve (Exp, Lin, Log, S), Swing, Phase. Les sources de grille suivent le transport ; à l'arrêt, c'est le kick qui déclenche.
 - **MASTER** : Bass Mono (LR4, Off–250 Hz), Sub Cut, Tilt, Width, Drive, Glue.
@@ -84,7 +84,7 @@ L'accord suit la hauteur du kick, mesurée entre 60 et 200 ms après chaque frap
 
 - Détection : 32/32 kicks de 42 à 65 Hz, à 0 dB comme à −16 dB, sans fausse détection avec des charleys forts sur les contretemps, et 32/32 avec des kicks à la croche.
 - Hauteur suivie à ±0,5 Hz (42,5 / 50,3 / 58,1 / 65,1 Hz pour 42 / 50 / 58 / 65).
-- Les 15 modules sortent entre −10,6 et −13,8 dB RMS en solo, et les 40 presets entre −8,5 et −12,7 dB.
+- Les 15 modules sortent entre −10,6 et −13,8 dB RMS en solo. Les presets gardent la balance kick/rumble de la v1.0 : Rumble à 0 dB, et seuls les sons qui sortaient de la plage de la v1.0 (−8,5 à −15,6 dB en solo) y sont ramenés.
 - host_sim du SDK : 20 PASS, 0 avertissement, 0 échec.
 - CPU sur desktop : 0,28 % du temps réel sans slot, 0,4–0,8 % pour les presets, 0,55–1,2 % avec 4 slots du même module. Le SDK estime le facteur pour les MPC 32 bits (Cortex-A17 : Live, Live II, One, One+, X, X SE, Key, Force) à ×15–25, soit environ 6–19 % d'un cœur pour les presets. La Live III (64 bits) est nettement plus rapide. Ces chiffres **restent à confirmer sur la machine**.
 

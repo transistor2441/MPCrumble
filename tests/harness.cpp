@@ -305,8 +305,7 @@ int main(int argc, char** argv)
 
     if (mode == "json")   // writes presets/presets.json from the factory bank (run from the repo root)
     {
-        static const char* folders[kPresets] = { "Classic", "Classic", "Pump", "Pump", "Pump", "Texture", "Tuned", "Tuned",
-                                                 "Tuned", "Tuned", "Texture", "Texture", "Pump", "Texture", "Classic", "Classic" };
+        const char* const* folders = kPresetFolders;
         MPCrumble* p = fresh();
         FILE* f = std::fopen("presets/presets.json", "w");
         std::fprintf(f, "{\n  \"presets\": [\n");
