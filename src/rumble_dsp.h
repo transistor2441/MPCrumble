@@ -63,9 +63,9 @@ public:
         const float a = std::fabs(low);
         env_ += (a > env_ ? atk_ : rel_) * (a - env_);
         envSlow_ += slow_ * (env_ - envSlow_);
-        peak_ = std::fmax(peak_ * peakDecay_, env_);
+        { const float pd = peak_ * peakDecay_; peak_ = pd > env_ ? pd : env_; }
         if (lockout_ > 0) --lockout_;
-        const float thr = std::fmax(kFloor, peak_ * frac_);
+        const float thr = peak_ * frac_ > kFloor ? peak_ * frac_ : kFloor;
         bool hit = false;
         if (armed_ && lockout_ == 0 && env_ > thr && env_ > 1.35f * envSlow_ + 1.0e-5f)
         {
@@ -74,7 +74,7 @@ public:
         }
         if (!armed_)
         {
-            hitMax_ = std::fmax(hitMax_, env_);
+            if (env_ > hitMax_) hitMax_ = env_;
             if (lockout_ == 0 && (env_ < 0.55f * hitMax_ || env_ < 0.5f * thr)) armed_ = true;
         }
         // pitch: positive-going zero crossings of the low-passed signal inside the window
@@ -123,59 +123,87 @@ class Fdn
 {
 public:
     static constexpr int N = 8;
+    // v1.5: the network runs at half the sample rate. Everything it feeds is low-passed below 2 kHz (slot Tone)
+    // and the loop is damped at 1.4-4 kHz, so nothing audible is lost, and it costs half as much.
+    // In: the mean of two samples. Out: linear interpolation between two network steps (one step of latency).
     void prepare(double sr)
     {
-        sr_ = (float)sr;
+        sr_ = (float)sr * 0.5f;
         size_ = 1; while (size_ < (int)(0.16f * sr_)) size_ <<= 1;   // 160 ms per line max
         mask_ = size_ - 1;
-        for (int k = 0; k < N; ++k) { buf_[k].assign((size_t)size_, 0.0f); damp_[k].setCutoff(2200.0f, sr); }
-        inHp_.setCutoff(28.0f, sr);
+        for (int k = 0; k < N; ++k) { buf_[k].assign((size_t)size_, 0.0f); damp_[k].setCutoff(2200.0f, sr_); }
+        inHp_.setCutoff(28.0f, sr_);
+        lastScale_ = lastT60_ = lastDamp_ = -1.0f;
         set(1.0f, 1.5f, 2200.0f);
         reset();
     }
     void reset()
     {
         for (int k = 0; k < N; ++k) { std::fill(buf_[k].begin(), buf_[k].end(), 0.0f); damp_[k].reset(); }
-        inHp_.reset(); w_ = 0;
+        inHp_.reset(); w_ = 0; phase_ = 0; acc_ = 0.0f;
+        prevL_ = prevR_ = curL_ = curR_ = 0.0f;
     }
-    // scale 0.5..2 (room size), t60 seconds, damping cutoff Hz. Call per block.
+    // scale 0.5..2 (room size), t60 seconds, damping cutoff Hz. Call per block; it only recomputes on a change.
     void set(float scale, float t60, float dampHz)
     {
         static const float kMs[N] = { 29.3f, 33.7f, 39.1f, 43.9f, 48.7f, 53.3f, 59.9f, 65.1f };
-        t60 = std::fmax(t60, 0.05f);
-        for (int k = 0; k < N; ++k)
+        t60 = t60 > 0.05f ? t60 : 0.05f;
+        if (scale != lastScale_ || t60 != lastT60_)
         {
-            len_[k] = clamp((int)(kMs[k] * scale * 0.001f * sr_), 8, size_ - 2);
-            g_[k] = std::pow(10.0f, -3.0f * (float)len_[k] / (t60 * sr_));
-            if (dampHz != lastDamp_) damp_[k].setCutoff(dampHz, sr_);
+            for (int k = 0; k < N; ++k)
+            {
+                len_[k] = clamp((int)(kMs[k] * scale * 0.001f * sr_), 8, size_ - 2);
+                g_[k] = std::pow(10.0f, -3.0f * (float)len_[k] / (t60 * sr_));
+            }
+            lastScale_ = scale; lastT60_ = t60;
         }
-        lastDamp_ = dampHz;
+        if (dampHz != lastDamp_) { for (int k = 0; k < N; ++k) damp_[k].setCutoff(dampHz, sr_); lastDamp_ = dampHz; }
     }
     void process(float x, float& outL, float& outR)
+    {
+        if (phase_ == 0)
+        {
+            acc_ = x; phase_ = 1;
+            outL = 0.5f * (prevL_ + curL_); outR = 0.5f * (prevR_ + curR_);
+            return;
+        }
+        phase_ = 0;
+        step(0.5f * (acc_ + x));
+        outL = prevL_; outR = prevR_;
+    }
+
+private:
+    void step(float x)
     {
         static const float kIn[N] = { 1, -1, 1, -1, 1, 1, -1, -1 };
         float y[N];
         for (int k = 0; k < N; ++k) y[k] = damp_[k].process(buf_[k][(size_t)((w_ - len_[k]) & mask_)]);
-        outL = 0.25f * ((y[0] + y[1] + y[2] + y[3]) - (y[4] + y[5] + y[6] + y[7]));
-        outR = 0.25f * ((y[0] - y[1] + y[2] - y[3]) + (y[4] - y[5] + y[6] - y[7]));
-        // 8x8 Hadamard, three butterfly stages, normalised by 1/sqrt(8)
-        for (int s = 1; s < N; s <<= 1)
-            for (int i = 0; i < N; i += 2 * s)
-                for (int j = i; j < i + s; ++j) { const float a = y[j], b = y[j + s]; y[j] = a + b; y[j + s] = a - b; }
+        prevL_ = curL_; prevR_ = curR_;
+        curL_ = 0.25f * ((y[0] + y[1] + y[2] + y[3]) - (y[4] + y[5] + y[6] + y[7]));
+        curR_ = 0.25f * ((y[0] - y[1] + y[2] - y[3]) + (y[4] - y[5] + y[6] - y[7]));
+        // 8x8 Hadamard (three butterfly stages, unrolled), normalised by 1/sqrt(8) in the write below
+        {
+            const float a0 = y[0] + y[1], a1 = y[0] - y[1], a2 = y[2] + y[3], a3 = y[2] - y[3];
+            const float a4 = y[4] + y[5], a5 = y[4] - y[5], a6 = y[6] + y[7], a7 = y[6] - y[7];
+            const float b0 = a0 + a2, b2 = a0 - a2, b1 = a1 + a3, b3 = a1 - a3;
+            const float b4 = a4 + a6, b6 = a4 - a6, b5 = a5 + a7, b7 = a5 - a7;
+            y[0] = b0 + b4; y[4] = b0 - b4; y[1] = b1 + b5; y[5] = b1 - b5;
+            y[2] = b2 + b6; y[6] = b2 - b6; y[3] = b3 + b7; y[7] = b3 - b7;
+        }
         const float in = inHp_.process(x) * 0.5f;
         for (int k = 0; k < N; ++k)
             buf_[k][(size_t)w_] = in * kIn[k] + g_[k] * 0.35355339f * y[k];
         w_ = (w_ + 1) & mask_;
     }
 
-private:
-    float sr_ = 44100.0f;
+    float sr_ = 22050.0f;
     std::vector<float> buf_[N];
     OnePoleLP damp_[N];
     OnePoleHP inHp_;
     int len_[N] = {}; float g_[N] = {};
-    int size_ = 1, mask_ = 0, w_ = 0;
-    float lastDamp_ = -1.0f;
+    int size_ = 1, mask_ = 0, w_ = 0, phase_ = 0;
+    float acc_ = 0, prevL_ = 0, prevR_ = 0, curL_ = 0, curR_ = 0;
+    float lastScale_ = -1, lastT60_ = -1, lastDamp_ = -1;
 };
 
 // ------------------------------------------------------------------------------------------------
@@ -279,6 +307,12 @@ inline float sogBeats(float t01) { return 0.25f + 1.75f * t01; }                
 inline float grainMs(float t01) { return 25.0f + 125.0f * t01; }
 inline float driftHz(float c01) { return 0.5f + 24.5f * c01 * c01; }
 
+// Modules whose left and right outputs are the same signal.
+inline bool isMonoModule(int m)
+{
+    return m == kOff || m == kFund || m == kPull || m == kDrone || m == kKessel || m == kWalze || m == kRoll;
+}
+
 // Per-sample context shared by every slot.
 struct SampleCtx
 {
@@ -317,7 +351,7 @@ public:
         for (auto& b : revBuf_) b.assign((size_t)revCap_, 0.0f);
         tapeHp_.setCutoff(35.0f, sr); tapeLp_.setCutoff(1200.0f, sr);
         gateSmooth_ = onePoleCoeff(2.5f, sr);
-        toneL_.setSampleRate(sr); toneR_.setSampleRate(sr);
+        toneL_.setSampleRate(sr); toneR_.setSampleRate(sr); lastTone_ = -1.0f;
         pulsBp_.setSampleRate(sr);
         walzeLp_.setCutoff(220.0f, sr); walzeSubLp_.setCutoff(90.0f, sr);
         combLp_[0].setCutoff(900.0f, sr); combLp_[1].setCutoff(700.0f, sr); combLp_[2].setCutoff(1100.0f, sr);
@@ -349,7 +383,7 @@ public:
         if (s.module != pending_) pending_ = s.module;
         level_.setTarget(s.level);
         offTime_.setTarget(s.offbeat * beatSamples);
-        toneL_.set(s.toneHz, 0.12f); toneR_.set(s.toneHz, 0.12f);
+        if (s.toneHz != lastTone_) { toneL_.set(s.toneHz, 0.12f); toneR_.set(s.toneHz, 0.12f); lastTone_ = s.toneHz; }
         const int m = active_;
         if (m == kVerb) fdn_.set(1.0f, verbT60(s.time), 1600.0f + 2400.0f * s.chr);
         else if (m == kGate) fdn_.set(1.0f, 2.5f, 2200.0f);
@@ -357,6 +391,10 @@ public:
         else if (m == kTape) tapeLp_.setCutoff(1400.0f - 800.0f * s.chr, sr_);
         else if (m == kSog) fdn_.set(1.3f, 3.5f, 1400.0f);
         if (m == kPuls) pulsBp_.set(260.0f + 900.0f * s.chr, 0.25f);
+        // the decay of the tuned voices, once per block instead of per sample
+        if (m == kFund || m == kBeat || m == kWalze) decayK_ = decayCoeff(decaySeconds(s.time));
+        else if (m == kDrone) decayK_ = decayCoeff(decaySeconds(s.time) * 1.6f);
+        else if (m == kRoll) decayK_ = decayCoeff(0.04f + 0.26f * s.chr);
         beatSamples_ = beatSamples;
     }
 
@@ -387,13 +425,25 @@ public:
         if (c.hit) onHit(c);
         float l = 0.0f, r = 0.0f;
         if (active_ != kOff) render(c, l, r);
-        l = toneL_.process(l, SVF::Mode::Lowpass);
-        r = toneR_.process(r, SVF::Mode::Lowpass);
-
         // offbeat: push the whole slot later by up to half a beat
-        const float d = offTime_.process();
-        offL_.write(l); offR_.write(r);
-        if (d >= 1.0f) { l = offL_.readLinear(d); r = offR_.readLinear(d); }
+        // While Offbeat is 0 the delay is skipped; turning it on starts from a cleared line.
+        const bool offOn = offTime_.target() > 0.0f || offTime_.isSmoothing();
+        if (offOn && !offWasOn_) { offL_.reset(); offR_.reset(); }
+        offWasOn_ = offOn;
+        const float d = offOn ? offTime_.process() : 0.0f;
+        if (isMonoModule(active_))
+        {
+            // mono modules (l == r): one tone filter and one delay instead of two
+            l = toneL_.process(l, SVF::Mode::Lowpass);
+            if (offOn) { offL_.write(l); if (d >= 1.0f) l = offL_.readLinear(d); }
+            r = l;
+        }
+        else
+        {
+            l = toneL_.process(l, SVF::Mode::Lowpass);
+            r = toneR_.process(r, SVF::Mode::Lowpass);
+            if (offOn) { offL_.write(l); offR_.write(r); if (d >= 1.0f) { l = offL_.readLinear(d); r = offR_.readLinear(d); } }
+        }
 
         const float g = level_.process() * fade_ * (settings_.groove ? pump : 1.0f) * kModuleGain[active_];
         outL = l * g; outR = r * g;
@@ -504,7 +554,7 @@ private:
             }
             case kFund:   // sub sine on the kick's fundamental, decaying
             {
-                env_ *= decayCoeff(decaySeconds(s.time));
+                env_ *= decayK_;
                 const float k = 1.0f + 6.0f * s.chr;
                 l = r = fastTanh(sineA_.process() * env_ * k) / std::sqrt(k);
                 break;
@@ -519,7 +569,7 @@ private:
             }
             case kBeat:   // two detuned voices beating; above Char 60 % they turn into a Reese
             {
-                env_ *= decayCoeff(decaySeconds(s.time));
+                env_ *= decayK_;
                 const float det = 1.0f + 0.002f + 0.035f * s.chr;
                 sineB_.setFrequency(hz_ * det);
                 const float sA = sineA_.process(), sB = sineB_.process();
@@ -532,7 +582,7 @@ private:
             case kDrone:  // two-operator FM on the kick's fundamental, carrier feedback
             {
                 const bool hold = s.time > 0.98f;
-                if (!hold) env_ *= decayCoeff(decaySeconds(s.time) * 1.6f);
+                if (!hold) env_ *= decayK_;
                 const float idx = 0.1f + 2.4f * s.chr;
                 const float m = sineB_.process();
                 const float y = sineA_.process(idx * m * 0.25f + 0.15f * fmFb_);
@@ -562,7 +612,7 @@ private:
             }
             case kWalze:  // rectifier, wavefolder and octave sub on a sustained kick body
             {
-                env_ *= decayCoeff(decaySeconds(s.time));
+                env_ *= decayK_;
                 const float body = walzeLp_.process(x) + 0.5f * sineA_.process() * env_;
                 walzeEnv_ += 0.01f * (std::fabs(body) - walzeEnv_);
                 // octave sub: flip on every positive-going zero crossing
@@ -624,7 +674,7 @@ private:
                         rollEnv_ = 1.0f;
                     }
                 }
-                rollEnv_ *= decayCoeff(0.04f + 0.26f * s.chr);
+                rollEnv_ *= decayK_;
                 const float body = sineA_.process() * (1.0f - 0.6f * s.chr) + sawA_.process() * 0.6f * s.chr;
                 const float atk = std::fmin(1.0f, (1.0f - rollEnv_) * 400.0f + 0.05f);   // ~1 ms click guard
                 l = r = body * rollEnv_ * atk;
@@ -726,6 +776,7 @@ private:
     int active_ = kOff, pending_ = kOff;
     float fade_ = 1.0f, fadeStep_ = 0.001f;
     int idle_ = 0, idleLimit_ = 40000;
+    bool offWasOn_ = false;
     Smoother level_, offTime_;
     SVF toneL_, toneR_, pulsBp_;
     DelayLine offL_, offR_, echo_, comb_[3], driftDelay_;
@@ -747,7 +798,7 @@ private:
     float hz_ = 55.0f, env_ = 0, swell_ = 0, swellTarget_ = 0, pullLen_ = 1, hold_ = 0, fmFb_ = 0;
     float flip_ = 1, walzePrev_ = 0, walzeEnv_ = 0;
     float rotC_ = 1, rotS_ = 0, stepC_ = 1, stepS_ = 0; int rotCount_ = 0;
-    float lastDecaySec_ = -1, decayK_ = 0;
+    float lastDecaySec_ = -1, decayK_ = 0, lastTone_ = -1;
     bool grainHave_ = false, capturing_ = false; int capPos_ = 0, captureIdx_ = 0, playIdx_ = 0;
     float spawnTimer_ = 0;
 };

@@ -1,7 +1,7 @@
 {
   "name": "MPCrumble",
   "manufacturer": "transistor2441",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "sdk-version": "1.2",
   "format": "vst2",
   "kind": "effect",

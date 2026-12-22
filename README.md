@@ -1,4 +1,4 @@
-# MPCrumble v1.4
+# MPCrumble v1.5
 
 Générateur de rumble techno pour MPC, en **effet d'insert** sur la piste du kick. Il détecte les kicks, suit leur hauteur, et construit un rumble à partir de 4 slots en parallèle (15 modules), ducké sous chaque kick, mono dans le grave, limité. Le kick passe intact (niveau `Kick`). Inspiré des possibilités de Rumble Forge (Kreuzberg Audio), écrit de zéro.
 
@@ -88,6 +88,7 @@ L'accord suit la hauteur du kick, mesurée entre 60 et 200 ms après chaque frap
 - Hauteur suivie à ±0,5 Hz (42,5 / 50,3 / 58,1 / 65,1 Hz pour 42 / 50 / 58 / 65).
 - Les 15 modules sortent entre −10,6 et −13,8 dB RMS en solo. Les presets gardent la balance kick/rumble de la v1.0 : Rumble à 0 dB, et seuls les sons qui sortaient de la plage de la v1.0 (−8,5 à −15,6 dB en solo) y sont ramenés.
 - host_sim du SDK : 20 PASS, 0 avertissement, 0 échec.
+- CPU (v1.5) : environ 7–8 % mesurés sur Live III en v1.4. La v1.5 fait 25 % d'instructions en moins sur les 16 presets de la banque (de −12 à −32 % selon le preset), avec un son identique à 0,1 dB près : réverbe FDN à demi-fréquence (tout ce qu'elle alimente est filtré sous 2 kHz), Bass Mono en mid/side (5 filtres au lieu de 10, résultat identique), slots mono traités en mono, délai Offbeat court-circuité à 0, gains et décroissances calculés au changement de réglage plutôt qu'à chaque échantillon.
 - CPU sur desktop : 0,28 % du temps réel sans slot, 0,4–0,8 % pour les presets, 0,55–1,2 % avec 4 slots du même module. Le SDK estime le facteur pour les MPC 32 bits (Cortex-A17 : Live, Live II, One, One+, X, X SE, Key, Force) à ×15–25, soit environ 6–19 % d'un cœur pour les presets. La Live III (64 bits) est nettement plus rapide. Ces chiffres **restent à confirmer sur la machine**.
 
 ## Limites connues (v1)

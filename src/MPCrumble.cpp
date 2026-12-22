@@ -149,7 +149,7 @@ public:
         i.name = "MPCrumble";
         i.vendor = "transistor2441";
         i.uniqueId = MPC_FOURCC('C', 'J', '1', 'n');   // == "uid" in plugin.json
-        i.version = 1400;
+        i.version = 1500;
         i.isInstrument = false;
         i.numInputs = 2;
         i.numOutputs = 2;
@@ -247,8 +247,8 @@ public:
         det_.reset();
         for (auto& s : slots_) s.reset();
         for (auto& b : subCut_) b.reset();
-        for (auto& b : xLp_) b.reset();
         for (auto& b : xHp_) b.reset();
+        xAp_.reset();
         tiltLo_.reset(); tiltHi_.reset(); tiltLoR_.reset(); tiltHiR_.reset();
         duckEnv_ = 1.0f; duckGain_ = 1.0f; duckT_ = 1e9f; limGain_ = 1.0f; glueEnv_ = 0.0f; glueGain_ = 1.0f;
         prevGridPos_ = -1.0; tunedHz_ = 55.0f;
@@ -311,14 +311,15 @@ public:
         // ----- per block: settings ------------------------------------------------------------
         det_.setSensitivity(get(kSens) * 0.01f);
         const bool manual = getInt(kTuneMode) == 1;
-        const float pitchRatio = semitonesToRatio((float)getInt(kPitch));
-        const float manualHz = midiToHz((float)getInt(kTuneNote));
+        if (getInt(kPitch) != lastPitch_) { lastPitch_ = getInt(kPitch); pitchRatio_ = semitonesToRatio((float)lastPitch_); }
+        if (getInt(kTuneNote) != lastNote_) { lastNote_ = getInt(kTuneNote); manualHz_ = midiToHz((float)lastNote_); }
+        const float pitchRatio = pitchRatio_, manualHz = manualHz_;
         for (int s = 0; s < kSlots; ++s)
         {
             rumble::SlotSettings st;
             st.module = getInt(sp(s, sModule));
             const float lv = get(sp(s, sLevel));
-            st.level = lv <= -35.9f ? 0.0f : dbToGain(lv);
+            st.level = cachedDb(6 + s, lv);
             st.toneHz = get(sp(s, sTone));
             st.chr = get(sp(s, sChar)) * 0.01f;
             st.time = get(sp(s, sTime)) * 0.01f;
@@ -326,10 +327,9 @@ public:
             st.groove = getBool(sp(s, sGroove));
             slots_[s].setBlock(st, beatSamples);
         }
-        const float rv = get(kRumble), kv = get(kKick);
-        rumbleGain_.setTarget(rv <= -35.9f ? 0.0f : dbToGain(rv));
-        kickGain_.setTarget(getBool(kSolo) || kv <= -35.9f ? 0.0f : dbToGain(kv));
-        outGain_.setTarget(get(kOutput) <= -35.9f ? 0.0f : dbToGain(get(kOutput)));
+        rumbleGain_.setTarget(cachedDb(0, get(kRumble)));
+        kickGain_.setTarget(getBool(kSolo) ? 0.0f : cachedDb(1, get(kKick)));
+        outGain_.setTarget(cachedDb(2, get(kOutput)));
 
         const int duckSrc = getInt(kDuckSrc);
         const float duckDepth = get(kDuckDepth) * 0.01f;
@@ -350,10 +350,10 @@ public:
         const float driveNorm = 1.0f / std::sqrt(driveK);
         const float width = get(kWidth) * 0.01f;
         const float glue = get(kGlue) * 0.01f;
-        const float glueThr = dbToGain(-6.0f - 24.0f * glue);
-        const float glueMakeup = dbToGain(6.0f * glue);
+        const float glueThr = cachedDb(3, -6.0f - 24.0f * glue);
+        const float glueMakeup = cachedDb(4, 6.0f * glue);
         const bool monoOn = get(kMonoFreq) >= 20.0f;
-        const float ceiling = dbToGain(get(kCeiling));
+        const float ceiling = cachedDb(5, get(kCeiling));
         const double ppqPerSample = bpm / 60.0 / sr_;
         // grid positions at the start of the block, then advanced by a constant step per sample
         double gridPos = 0.0, gridStep = 0.0;
@@ -436,28 +436,22 @@ public:
             duckGain_ += (duckTarget < duckGain_ ? duckSmooth_ : 0.5f) * (duckTarget - duckGain_);
             busL *= duckGain_; busR *= duckGain_;
 
-            // master: sub cut, bass mono, tilt, drive, glue, width
-            busL = subCut_[0].process(busL); busR = subCut_[1].process(busR);
-            if (monoOn)
+            // master in mid/side, the same result as v1.0's LR4 crossover on L and R with 5 filters instead of 10:
+            // sub cut on mid and side; bass mono = the side high-passed (LR4); the mid goes through the
+            // 2nd-order allpass that an LR4 low + high sum amounts to, so the waveform (and the drive) is unchanged
             {
-                const float lowL = xLp_[1].process(xLp_[0].process(busL));
-                const float lowR = xLp_[3].process(xLp_[2].process(busR));
-                const float hiL = xHp_[1].process(xHp_[0].process(busL));
-                const float hiR = xHp_[3].process(xHp_[2].process(busR));
-                const float lowM = 0.5f * (lowL + lowR);
-                const float mid = 0.5f * (hiL + hiR), side = 0.5f * (hiL - hiR) * width;
-                busL = lowM + mid + side; busR = lowM + mid - side;
-            }
-            else
-            {
-                const float mid = 0.5f * (busL + busR), side = 0.5f * (busL - busR) * width;
+                float mid = subCut_[0].process(0.5f * (busL + busR));
+                float side = subCut_[1].process(0.5f * (busL - busR));
+                if (monoOn) { mid = xAp_.process(mid); side = xHp_[1].process(xHp_[0].process(side)); }
+                side *= width;
                 busL = mid + side; busR = mid - side;
             }
             if (tiltOn) { busL = tiltHi_.process(tiltLo_.process(busL)); busR = tiltHiR_.process(tiltLoR_.process(busR)); }
             if (drive > 0.001f) { busL = fastTanh(busL * driveK) * driveNorm * 1.25f; busR = fastTanh(busR * driveK) * driveNorm * 1.25f; }
             if (glue > 0.001f)
             {
-                const float lvl = std::fmax(std::fabs(busL), std::fabs(busR));
+                const float bl = std::fabs(busL), br = std::fabs(busR);
+                const float lvl = bl > br ? bl : br;
                 glueEnv_ += (lvl > glueEnv_ ? glueAtk_ : glueRel_) * (lvl - glueEnv_);
                 if ((i & 15) == 0)   // gain computer at control rate: 2:1 above the threshold
                     glueGain_ = glueEnv_ > glueThr ? std::sqrt(glueThr / glueEnv_) : 1.0f;
@@ -468,7 +462,8 @@ public:
             float oR = dryR * kg + busR * rg;
 
             // limiter: instant attack, 60 ms release, gain exactly 1 below the ceiling
-            const float peak = std::fmax(std::fabs(oL), std::fabs(oR));
+            const float aL = std::fabs(oL), aR = std::fabs(oR);
+            const float peak = aL > aR ? aL : aR;
             const float want = peak > ceiling ? ceiling / peak : 1.0f;
             limGain_ = want < limGain_ ? want : limGain_ + limRelease_ * (want - limGain_);
             oL = clamp(oL * limGain_, -ceiling, ceiling) * og;
@@ -853,9 +848,9 @@ private:
         const float mono = get(kMonoFreq), sub = get(kSubCut), tilt = get(kTilt);
         if (mono != lastMono_ && mono >= 20.0f)
         {
-            const BiquadCoeffs lp = BiquadCoeffs::lowpass(sr_, mono, 0.7071f), hp = BiquadCoeffs::highpass(sr_, mono, 0.7071f);
-            for (auto& b : xLp_) b.setCoeffs(lp);
+            const BiquadCoeffs hp = BiquadCoeffs::highpass(sr_, mono, 0.7071f);
             for (auto& b : xHp_) b.setCoeffs(hp);
+            xAp_.setCoeffs(BiquadCoeffs::allpass(sr_, mono, 0.7071f));
         }
         lastMono_ = mono;
         if (sub != lastSubCut_) { const auto c = BiquadCoeffs::highpass(sr_, sub, 0.7071f); subCut_[0].setCoeffs(c); subCut_[1].setCoeffs(c); }
@@ -893,7 +888,7 @@ private:
     float sr_ = 44100.0f;
     rumble::KickDetector det_;
     rumble::Slot slots_[kSlots];
-    Biquad subCut_[2], xLp_[4], xHp_[4], tiltLo_, tiltHi_, tiltLoR_, tiltHiR_;
+    Biquad subCut_[2], xHp_[2], xAp_, tiltLo_, tiltHi_, tiltLoR_, tiltHiR_;
     Smoother rumbleGain_, kickGain_, outGain_;
     float duckSmooth_ = 0, duckGain_ = 1, duckEnv_ = 1, duckT_ = 1e9f;
     float limRelease_ = 0, limGain_ = 1;
@@ -902,6 +897,14 @@ private:
     double prevGridPos_ = -1.0;
     double freeClock_ = 0.0;   // beats, when the transport is stopped: snapped to the beat on every kick
     float tunedHz_ = 55.0f;
+    // dB -> gain, recomputed only when the dB value changes (-35.9 dB and below = silence)
+    float dbIn_[10] = { 1e9f, 1e9f, 1e9f, 1e9f, 1e9f, 1e9f, 1e9f, 1e9f, 1e9f, 1e9f }, dbOut_[10] = {};
+    float cachedDb(int slot, float db)
+    {
+        if (db != dbIn_[slot]) { dbIn_[slot] = db; dbOut_[slot] = db <= -35.9f ? 0.0f : dbToGain(db); }
+        return dbOut_[slot];
+    }
+    int lastPitch_ = 9999, lastNote_ = -1; float pitchRatio_ = 1.0f, manualHz_ = 55.0f;
     bool hitLastBlock_ = false;
 
     float table_[kPresets][kNumParams] = {};
