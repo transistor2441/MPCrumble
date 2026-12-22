@@ -96,6 +96,7 @@ static float rmsDb(const std::vector<float>& x, size_t from = 0, size_t to = 0)
 static float peakDb(const std::vector<float>& x) { float m = 0; for (float v : x) m = std::max(m, std::fabs(v)); return 20 * std::log10(m + 1e-20f); }
 static bool finite(const std::vector<float>& x) { for (float v : x) if (!std::isfinite(v)) return false; return true; }
 
+static void loadPreset(MPCrumble* p, int pr) { p->applyPreset(pr); p->set(kPreset, (float)pr); p->reset(); }
 static MPCrumble* fresh()
 {
     auto* p = new MPCrumble();
@@ -153,9 +154,9 @@ int main(int argc, char** argv)
         for (int pr = 0; pr < kPresets; ++pr)
         {
             MPCrumble* p = fresh();
-            p->setProgram(pr); p->reset();
+            loadPreset(p, pr);
             Run full = render(*p, in, bpm);
-            MPCrumble* q = fresh(); q->setProgram(pr); q->reset(); q->set(kSolo, 1.0f);
+            MPCrumble* q = fresh(); loadPreset(q, pr); q->set(kSolo, 1.0f);
             Run solo = render(*q, in, bpm);
             char path[256]; std::snprintf(path, sizeof path, "build/test/preset_%02d.wav", pr);
             writeWav(path, full.L, full.R);
@@ -164,6 +165,18 @@ int main(int argc, char** argv)
                         [&] { std::vector<float> m(solo.L.size()), s(solo.L.size());
                               for (size_t i = 0; i < m.size(); ++i) { m[i] = solo.L[i] + solo.R[i]; s[i] = solo.L[i] - solo.R[i]; }
                               return rmsDb(s) - rmsDb(m); }());
+            delete p; delete q;
+        }
+        std::printf("-- browser-only extras --\n");
+        for (int pr = 0; pr < kPresets; ++pr)
+        {
+            auto load = [&](MPCrumble* m) { for (int i = 0; i < kNumParams; ++i) if (isPresetParam(i)) m->set(i, m->extra_[pr][i]); m->reset(); };
+            MPCrumble* p = fresh(); load(p); Run full = render(*p, in, bpm);
+            MPCrumble* q = fresh(); load(q); q->set(kSolo, 1.0f); Run solo = render(*q, in, bpm);
+            char path[256]; std::snprintf(path, sizeof path, "build/test/extra_%02d.wav", pr);
+            writeWav(path, full.L, full.R);
+            std::printf("%2d %-13s solo rms %6.1f dB  mix peak %6.1f dB  finite %d\n", 16 + pr, kExtraNames[pr],
+                        rmsDb(solo.L, (size_t)SR, solo.L.size()), peakDb(full.L), finite(full.L) && finite(full.R));
             delete p; delete q;
         }
         std::printf("kick alone rms %6.1f dB\n", rmsDb(in));
@@ -176,7 +189,7 @@ int main(int argc, char** argv)
         for (int m = 1; m < rumble::kNumModules; ++m)
         {
             MPCrumble* p = fresh();
-            p->setProgram(0);
+            loadPreset(p, 0);
             for (int s = 0; s < kSlots; ++s) p->set(sp(s, sModule), 0);
             p->set(sp(0, sModule), (float)m); p->set(sp(0, sLevel), 0); p->set(sp(0, sTone), 300);
             p->set(sp(0, sChar), 40); p->set(sp(0, sTime), 50);
@@ -200,7 +213,7 @@ int main(int argc, char** argv)
         std::printf("all slots Off (detector + master only): %.2f %%\n", bestOf([&] { MPCrumble* p = fresh();
                 for (int s = 0; s < kSlots; ++s) p->set(sp(s, sModule), 0); p->reset(); return p; }, in, bpm));
         for (int pr = 0; pr < kPresets; ++pr)
-            std::printf("preset %-13s %.2f %%\n", kPresetNames[pr], bestOf([&] { MPCrumble* p = fresh(); p->setProgram(pr); p->reset(); return p; }, in, bpm));
+            std::printf("preset %-13s %.2f %%\n", kPresetNames[pr], bestOf([&] { MPCrumble* p = fresh(); loadPreset(p, pr); return p; }, in, bpm));
     }
 
     if (mode == "all" || mode == "live")
@@ -249,6 +262,34 @@ int main(int argc, char** argv)
             std::printf("after project save/load: preset 3 tone %.0f (expect 777)\n", q->get(sp(0, sTone)));
             delete p; delete q;
         }
+        // v1.1: what a loaded state does to the live bank
+        {
+            auto run0 = [&](MPCrumble* m) { render(*m, std::vector<float>(256, 0.0f), bpm); };
+            // a state saved with the factory bank (like a factory .xpl) must not wipe a stored bank
+            MPCrumble* factoryState = fresh(); loadPreset(factoryState, 6);
+            std::vector<uint8_t> fchunk = factoryState->internalSaveState();
+            MPCrumble* user = fresh(); user->set(kChangeAt, 0); user->reset();
+            user->set(kPreset, 2); run0(user); user->set(sp(0, sTone), 555.0f); user->set(kStore, 1.0f); run0(user);
+            user->internalLoadState(fchunk.data(), fchunk.size()); user->reset();
+            std::printf("factory state loaded: sound = %s, stored preset 3 tone %.0f (expect 555 kept)\n",
+                        rumble::moduleNames()[user->getInt(sp(0, sModule))], user->table_[2][sp(0, sTone)]);
+            // a user state with a modified bank brings its bank along
+            std::vector<uint8_t> uchunk = user->internalSaveState();
+            MPCrumble* other = fresh();
+            other->internalLoadState(uchunk.data(), uchunk.size()); other->reset();
+            std::printf("user state with bank loaded elsewhere: preset 3 tone %.0f (expect 555)\n", other->table_[2][sp(0, sTone)]);
+            // restore puts the factory sound back
+            other->set(kChangeAt, 0); other->set(kPreset, 2); run0(other); other->set(kRestore, 1.0f); run0(other);
+            std::printf("restore: preset 3 tone %.0f (factory %.0f), switch back to %d, heard now %.0f\n",
+                        other->table_[2][sp(0, sTone)], other->factory_[2][sp(0, sTone)], other->getInt(kRestore), other->get(sp(0, sTone)));
+            // a 1.0 project (extra state v1) still loads its bank
+            std::vector<uint8_t> v1(3 * 4 + sizeof(user->table_));
+            const uint32_t h1[3] = { 0x524D4254u, 1u, (uint32_t)kNumParams };
+            std::memcpy(v1.data(), h1, 12); std::memcpy(v1.data() + 12, user->table_, sizeof(user->table_));
+            MPCrumble* old = fresh(); old->loadExtraState(v1.data(), v1.size()); old->reset();
+            std::printf("v1.0 extra state: preset 3 tone %.0f (expect 555)\n", old->table_[2][sp(0, sTone)]);
+            delete factoryState; delete user; delete other; delete old;
+        }
         // a whole set: switch presets every bar, check for clicks (largest sample jump vs. no-switch run)
         {
             auto in2 = makeKicks(bpm, 64, 50.0f);
@@ -259,6 +300,37 @@ int main(int argc, char** argv)
             std::printf("16 switches, one per bar: finite %d, peak %.1f dB\n", finite(r.L) && finite(r.R), peakDb(r.L));
             delete p;
         }
+    }
+
+    if (mode == "json")   // writes presets/presets.json from the factory bank (run from the repo root)
+    {
+        static const char* folders[kPresets] = { "Classic", "Classic", "Pump", "Pump", "Pump", "Texture", "Tuned", "Tuned",
+                                                 "Tuned", "Tuned", "Texture", "Texture", "Pump", "Texture", "Classic", "Classic" };
+        MPCrumble* p = fresh();
+        FILE* f = std::fopen("presets/presets.json", "w");
+        std::fprintf(f, "{\n  \"presets\": [\n");
+        for (int k = 0; k < 2 * kPresets; ++k)
+        {
+            const int pr = k % kPresets; const bool ex = k >= kPresets;
+            std::fprintf(f, "    { \"number\": %d, \"folder\": \"%s\", \"name\": \"%s\",\n      \"values\": {", k,
+                         ex ? kExtraFolders[pr] : folders[pr], ex ? kExtraNames[pr] : kPresetNames[pr]);
+            bool first = true;
+            for (int i = 0; i < kNumParams; ++i)
+            {
+                const mpc::Param& prm = p->param(i);
+                const float v = ex ? p->extra_[pr][i] : p->factory_[pr][i];
+                if (i != kPreset && (!isPresetParam(i) || v == prm.def)) continue;
+                std::fprintf(f, "%s \"%s\": ", first ? "" : ",", prm.id.c_str()); first = false;
+                if (prm.kind == mpc::Param::Kind::Choice) std::fprintf(f, "\"%s\"", prm.choices[(size_t)v].c_str());
+                else if (prm.kind == mpc::Param::Kind::Bool) std::fprintf(f, "%s", v >= 0.5f ? "true" : "false");
+                else std::fprintf(f, "%g", (double)v);
+            }
+            std::fprintf(f, " } }%s\n", k + 1 < 2 * kPresets ? "," : "");
+        }
+        std::fprintf(f, "  ]\n}\n");
+        std::fclose(f);
+        std::printf("wrote presets/presets.json\n");
+        delete p;
     }
 
     if (mode == "all" || mode == "hilbert")

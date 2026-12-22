@@ -1,4 +1,4 @@
-# MPCrumble v1.0
+# MPCrumble v1.1
 
 Générateur de rumble techno pour MPC, en **effet d'insert** sur la piste du kick. Il détecte les kicks, suit leur hauteur, et construit un rumble à partir de 4 slots en parallèle (11 modules), ducké sous chaque kick, mono dans le grave, limité. Le kick passe intact (niveau `Kick`). Inspiré des possibilités de Rumble Forge (Kreuzberg Audio), écrit de zéro.
 
@@ -35,11 +35,23 @@ Sorties : `plugins/MPCrumble/build/transistor2441 - VST - MPCrumble/` et `plugin
 
 Un rappel de preset ne touche qu'au son. Output, Kick, Solo, Sens, Tune/Note, Change At et Link restent comme ils sont.
 
-**STORE** écrit le réglage courant dans le preset courant. La table des 16 presets est sauvegardée avec le projet. Les noms restent ceux d'usine en v1.
+### Sauvegarder ses presets
+
+Trois niveaux, du plus rapide au plus durable :
+
+| Niveau | Comment | Où ça vit |
+|---|---|---|
+| Banque live (16 slots) | Choisir un slot avec `Preset`, régler, puis **STORE** : le son entre dans le slot. **RESTORE** remet le son d'usine du slot. | Dans le projet MPC, et dans tout preset utilisateur enregistré ensuite |
+| Preset utilisateur MPC | Le menu de presets de la MPC → enregistrer. La MPC écrit un `.xpl` dans son dossier `Plugin Presets` (banque *User*). Il contient le son courant **et** la banque live des 16 slots, si elle a été modifiée. | Sur le disque de la MPC, réutilisable dans tous les projets |
+| Presets d'usine | **32 sons** rangés en dossiers Classic, Pump, Tuned et Texture (banque *Factory*) : les 16 de la banque live, plus 16 qu'on ne trouve que dans le navigateur (Warehouse, Berghain Low, Acid Rumble, Tribal Roll, Shuffle, Sub Pulse, Octave Stack, Bell Drone, Reese Roller, Hypno Kessel, Dust Cloud, Barber Pole, Shredder, Underwater, Reverse Wash, Peak Time). Pour en jouer un en live, charge-le puis STORE dans un slot : le knob `Preset` indique le slot qu'il occupera. | Dans `Presets/` du dossier du plugin |
+
+Charger un preset d'usine, ou un preset utilisateur enregistré avant tout STORE, change le son mais **laisse la banque live telle qu'elle est**. Charger un preset utilisateur qui contient une banque modifiée remplace la banque. Un preset MPC est un état complet du plugin : il rappelle aussi Output, Kick, Link et Change At tels qu'ils étaient à l'enregistrement.
+
+Pour transformer des presets enregistrés sur la MPC en presets d'usine du plugin : `python3 tools/presets.py import plugins/MPCrumble "<fichier>.xpl"`, puis rebuild.
 
 ## Pages
 
-- **MAIN** : Preset, Change At, Link, Store · Rumble, Kick, Output, Solo · Sens, Tune (Auto/Manual), Note, Pitch · Pump, Swell, Ceiling.
+- **MAIN** : Preset, Change At, Link, Store · Rumble, Kick, Output, Solo · Sens, Tune (Auto/Manual), Note, Pitch · Pump, Swell, Ceiling, Restore.
 - **SLOT 1-2 / SLOT 3-4** : par slot, Module, Level, Tone (passe-bas de sortie), Char, Time, Offbeat (retard jusqu'à ½ temps), Groove (pompe au tempo).
 - **DUCK** : source (Off, Kick, 1/4, 1/8, 1/16, 1/8T, 1/16T), Depth, Hold, Release, Curve (Exp, Lin, Log, S), Swing, Phase. Les sources de grille suivent le transport ; à l'arrêt, c'est le kick qui déclenche.
 - **MASTER** : Bass Mono (LR4, Off–250 Hz), Sub Cut, Tilt, Width, Drive, Glue.
@@ -74,7 +86,8 @@ L'accord suit la hauteur du kick, mesurée entre 60 et 200 ms après chaque frap
 
 - Pas de « look-ahead » sur le limiteur (aucune latence ajoutée) : attaque instantanée, puis un écrêtage dur au plafond par sécurité.
 - Le texte de Time/Char dépend du module. Après un changement de module, il se met à jour au prochain toucher du contrôle.
-- Les noms des presets ne se renomment pas encore. STORE écrase un preset d'usine (la valeur d'usine reste dans le code).
+- Les 16 slots de la banque live gardent leurs noms d'usine, même après un STORE (le nom d'un preset utilisateur, lui, est libre).
+- L'enregistrement de presets utilisateur et le rangement des presets d'usine reposent sur le navigateur de presets de la MPC : le SDK l'a vérifié dans le code de la MPC, mais pas encore sur toutes les machines.
 - Pas d'entrée sidechain externe : la MPC ne donne que 2 entrées à un effet.
 - Le changement de preset déclenché par MPCrumble Ctrl a été testé entre deux bibliothèques chargées séparément sur Linux, mais **pas encore sur une MPC**.
 
@@ -83,5 +96,6 @@ L'accord suit la hauteur du kick, mesurée entre 60 et 200 ms après chaque frap
 - `src/MPCrumble.cpp` : paramètres, presets, changement en live, duck, pump, master, limiteur.
 - `src/rumble_dsp.h` : détecteur de kick et de hauteur, FDN, Hilbert, les 11 modules.
 - `src/rumble_bus.h` : le lien avec MPCrumble Ctrl (copie identique dans les deux projets).
+- `presets/presets.json` : les presets d'usine (`.xpl`), généré depuis la banque d'usine du code par `tests/harness.cpp` (mode `json`).
 
 Licence MIT. Tout le DSP est original ; les coefficients du transformateur de Hilbert sont ceux, publics, d'Olli Niemitalo.

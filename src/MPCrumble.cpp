@@ -82,7 +82,8 @@ enum ParamIndex
     kCeiling,      // dB, limiter ceiling
     kStore,        // write the current sound into the current preset (springs back)
     kSlot0,        // then 7 parameters per slot
-    kNumParams = kSlot0 + kSlots * 7
+    kRestore = kSlot0 + kSlots * 7,   // v1.1: put the factory sound back into the current preset (springs back)
+    kNumParams
 };
 enum SlotParam { sModule = 0, sLevel, sTone, sChar, sTime, sOffbeat, sGroove, kSlotParams };
 inline int sp(int slot, int which) { return kSlot0 + slot * kSlotParams + which; }
@@ -92,7 +93,7 @@ inline bool isPresetParam(int i)
     switch (i)
     {
         case kOutput: case kKick: case kSolo: case kPreset: case kChangeAt: case kLink:
-        case kSens: case kTuneMode: case kTuneNote: case kStore:
+        case kSens: case kTuneMode: case kTuneNote: case kStore: case kRestore:
             return false;
         default:
             return true;
@@ -102,6 +103,13 @@ inline bool isPresetParam(int i)
 const char* kPresetNames[kPresets] = {
     "Roller", "Deep Roll", "Offbeat Pump", "Swell", "Hypno Echo", "Industrial", "Kessel", "Sub Heavy",
     "Reese", "FM Drone", "Grain Fog", "Drift", "Gallop", "Walzwerk", "Dub Space", "Full Stack" };
+
+[[maybe_unused]] const char* kExtraNames[kPresets] = {   // used by presets.json generation (tests/harness.cpp)
+    "Warehouse", "Berghain Low", "Acid Rumble", "Tribal Roll", "Shuffle", "Sub Pulse", "Octave Stack", "Bell Drone",
+    "Reese Roller", "Hypno Kessel", "Dust Cloud", "Barber Pole", "Shredder", "Underwater", "Reverse Wash", "Peak Time" };
+[[maybe_unused]] const char* kExtraFolders[kPresets] = {
+    "Classic", "Classic", "Pump", "Pump", "Pump", "Pump", "Tuned", "Tuned",
+    "Tuned", "Tuned", "Texture", "Texture", "Texture", "Texture", "Classic", "Classic" };
 
 const char* kNoteNames[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
 
@@ -116,7 +124,7 @@ public:
         i.name = "MPCrumble";
         i.vendor = "transistor2441";
         i.uniqueId = MPC_FOURCC('C', 'J', '1', 'n');   // == "uid" in plugin.json
-        i.version = 1000;
+        i.version = 1100;
         i.isInstrument = false;
         i.numInputs = 2;
         i.numOutputs = 2;
@@ -172,6 +180,7 @@ public:
             P("off", "Offbeat"); addParam(floatParam(id, name, 0.0f, 50.0f, 0.0f, "%", 0));
             P("grv", "Groove");  addParam(boolParam(id, name, false));
         }
+        addParam(boolParam("restore", "Restore", false));
         if (numParams() != kNumParams) mpc::log("MPCrumble: parameter count mismatch");
 
         buildFactoryPresets();
@@ -224,6 +233,7 @@ public:
         // ----- preset requests: Preset parameter, MPCrumble Ctrl, or MIDI if the host sends any ------
         handleRequests(ctx);
         if (getBool(kStore)) { storeCurrent(getInt(kPreset)); set(kStore, 0.0f); }
+        if (getBool(kRestore)) { restoreFactory(getInt(kPreset)); set(kRestore, 0.0f); }
 
         // quantised recall: Now, or at the start of the block after a kick / beat / bar boundary
         if (pendingPreset_ >= 0)
@@ -404,27 +414,43 @@ public:
     }
 
     // ------------------------------------------------------------------------------------------
-    // The preset table is saved with the project (after the parameters, which the framework saves).
+    // The live bank (16 presets) is saved after the parameters, which the framework saves. That state is what the
+    // MPC writes into a project and into a user preset (.xpl) saved from the MPC's own preset menu.
+    //
+    // Layout v2: 'RMBT', 2, number of parameters, flags, then the table. Flag bit 0 = the bank differs from the
+    // factory bank. Loading a state whose bank is the factory one (a factory .xpl, or anything saved before the
+    // player stored a sound) leaves the current bank alone, so browsing factory presets never wipes the bank.
+    // v1 (MPCrumble 1.0) had no flags: its bank is always loaded.
     void saveExtraState(std::vector<uint8_t>& out) override
     {
-        const uint32_t hdr[3] = { 0x524D4254u /* RMBT */, 1u, (uint32_t)kNumParams };
+        const uint32_t modified = std::memcmp(table_, factory_, sizeof(table_)) != 0 ? 1u : 0u;
+        const uint32_t hdr[4] = { 0x524D4254u /* RMBT */, 2u, (uint32_t)kNumParams, modified };
         out.resize(sizeof(hdr) + sizeof(table_));
         std::memcpy(out.data(), hdr, sizeof(hdr));
         std::memcpy(out.data() + sizeof(hdr), table_, sizeof(table_));
     }
     void loadExtraState(const uint8_t* data, size_t size) override
     {
-        uint32_t hdr[3];
-        if (size < sizeof(hdr)) return;
-        std::memcpy(hdr, data, sizeof(hdr));
-        if (hdr[0] != 0x524D4254u || hdr[1] != 1u) return;
+        uint32_t hdr[4] = { 0, 0, 0, 1u };
+        if (size < 3 * sizeof(uint32_t)) return;
+        std::memcpy(hdr, data, 3 * sizeof(uint32_t));
+        if (hdr[0] != 0x524D4254u || (hdr[1] != 1u && hdr[1] != 2u)) return;
+        size_t headerBytes = 3 * sizeof(uint32_t);
+        if (hdr[1] == 2u)
+        {
+            if (size < 4 * sizeof(uint32_t)) return;
+            std::memcpy(&hdr[3], data + headerBytes, sizeof(uint32_t));
+            headerBytes += sizeof(uint32_t);
+            if ((hdr[3] & 1u) == 0u) return;   // factory bank inside: keep the bank we have
+        }
         const int n = (int)hdr[2];
-        if (size < sizeof(hdr) + (size_t)kPresets * (size_t)n * sizeof(float)) return;
+        if (size < headerBytes + (size_t)kPresets * (size_t)n * sizeof(float)) return;
         // older layouts with fewer parameters: keep the factory values for the new ones
         std::memcpy(staged_, factory_, sizeof(staged_));
-        const float* src = reinterpret_cast<const float*>(data + sizeof(hdr));
+        const uint8_t* src = data + headerBytes;
         for (int p = 0; p < kPresets; ++p)
-            for (int k = 0; k < n && k < kNumParams; ++k) staged_[p][k] = src[(size_t)p * (size_t)n + (size_t)k];
+            for (int k = 0; k < n && k < kNumParams; ++k)
+                std::memcpy(&staged_[p][k], src + ((size_t)p * (size_t)n + (size_t)k) * sizeof(float), sizeof(float));
         stagedValid_.store(true, std::memory_order_release);
     }
 
@@ -528,13 +554,52 @@ private:
         defs[15] = D({ { kVerb, -2,  280,  40, 50, 0, false }, { kFund, -10, 180, 20, 30, 0, false },
                        { kPuls, -6,  350,  45, 40, 0, true }, { kSog, -6, 300, 40, 45, 0, false } });
         defs[15].pump = 40; defs[15].glue = 25;
+        defs[8].rumble = 2.5f; defs[12].rumble = 3.5f; defs[14].rumble = 2.5f;   // loudness trims
 
-        for (int p = 0; p < kPresets; ++p)
-        {
+        // v1.1: 16 more factory sounds. They live only in the MPC's preset browser (.xpl), not in the live bank:
+        // load one, then STORE it into a slot. Extra n opens on slot n, the slot STORE would write it to.
+        Def ex[kPresets];
+        //                    module   level  tone  char  time  off  grv
+        ex[0]  = D({ { kVerb,    0,  220,  45, 75, 0, false }, { kFund, -8, 170, 25, 35, 0, false } });      // Warehouse
+        ex[0].drive = 35; ex[0].glue = 20; ex[0].rel = 260;
+        ex[1]  = D({ { kVerb,    0,  180,  30, 60, 0, false }, { kPull, -6, 150, 35, 34, 0, false } });      // Berghain Low
+        ex[1].mono = 150; ex[1].rel = 300;
+        ex[2]  = D({ { kPuls,    0,  700,  85, 10, 0, false }, { kBeat, -6, 400, 90, 30, 0, false } });      // Acid Rumble
+        ex[2].drive = 45; ex[2].rel = 140; ex[2].tilt = 2;
+        ex[3]  = D({ { kPuls,    0,  380,  45, 25, 0, false }, { kVerb, -5, 240, 30, 40, 0, false } });      // Tribal Roll
+        ex[3].duckSrc = 5; ex[3].swing = 30; ex[3].rel = 150; ex[3].curve = 3;
+        ex[4]  = D({ { kVerb,    0,  260,  40, 45, 0, false } });                                             // Shuffle
+        ex[4].duckSrc = 4; ex[4].swing = 55; ex[4].depth = 90; ex[4].rel = 90; ex[4].curve = 1;
+        ex[5]  = D({ { kFund,    0,  180,  40, 20, 0, true }, { kVerb, -8, 220, 30, 35, 0, false } });       // Sub Pulse
+        ex[5].pump = 70; ex[5].swell = 10;
+        ex[6]  = D({ { kKessel,  0,  260,  20, 55, 0, false }, { kFund, -6, 160, 15, 45, 0, false } });     // Octave Stack
+        ex[7]  = D({ { kDrone,   0,  500,  90, 75, 0, false }, { kGrain, -8, 600, 30, 70, 0, false } });    // Bell Drone
+        ex[7].width = 130;
+        ex[8]  = D({ { kBeat,    0,  280,  92, 80, 0, false }, { kVerb, -7, 200, 25, 50, 0, false } });      // Reese Roller
+        ex[8].glue = 20;
+        ex[9]  = D({ { kKessel,  0,  320,  55, 90, 0, false }, { kPuls, -6, 300, 40, 40, 25, false } });    // Hypno Kessel
+        ex[9].rel = 240;
+        ex[10] = D({ { kGrain,   0,  500,  70, 30, 0, false }, { kSog, -4, 280, 50, 60, 0, false } });       // Dust Cloud
+        ex[10].width = 140;
+        ex[11] = D({ { kDrift,   0,  420,  50, 90, 0, false }, { kVerb, -6, 220, 30, 45, 0, false } });      // Barber Pole
+        ex[11].width = 130;
+        ex[12] = D({ { kWalze,   0,  900,  95, 50, 0, false } });                                             // Shredder
+        ex[12].drive = 80; ex[12].tilt = 3; ex[12].glue = 35;
+        ex[13] = D({ { kVerb,    0,  120,  20, 80, 0, false }, { kDrift, -6, 200, 20, 60, 0, false } });     // Underwater
+        ex[13].width = 140; ex[13].tilt = -3;
+        ex[14] = D({ { kSog,     0,  320,  70, 100, 0, false }, { kVerb, -9, 200, 20, 40, 0, false } });     // Reverse Wash
+        ex[14].depth = 100; ex[14].rel = 40;
+        ex[15] = D({ { kVerb,   -2,  300,  50, 50, 0, false }, { kFund, -8, 180, 30, 30, 0, false },
+                     { kPuls,   -6,  400,  55, 40, 0, true }, { kWalze, -9, 600, 60, 40, 0, false } });      // Peak Time
+        ex[15].pump = 35; ex[15].glue = 40; ex[15].drive = 40;
+        // loudness trims, measured with the test kick (solo RMS near -11 dB)
+        ex[2].rumble = -1.5f; ex[3].rumble = 4.0f; ex[4].rumble = 4.0f; ex[5].rumble = 7.0f; ex[7].rumble = -5.0f;
+        ex[9].rumble = -1.5f; ex[11].rumble = -2.0f; ex[13].rumble = -3.0f; ex[14].rumble = 7.0f;
+
+        auto values = [&](const Def& d, int slot) {
             std::vector<float> v((size_t)numParams());
             for (int i = 0; i < numParams(); ++i) v[(size_t)i] = param(i).def;
-            const Def& d = defs[p];
-            v[kRumble] = d.rumble; v[kPreset] = (float)p; v[kPitch] = d.pitch;
+            v[kRumble] = d.rumble; v[kPreset] = (float)slot; v[kPitch] = d.pitch;
             v[kDuckSrc] = d.duckSrc; v[kDuckDepth] = d.depth; v[kDuckHold] = d.hold; v[kDuckRel] = d.rel;
             v[kDuckCurve] = d.curve; v[kSwing] = d.swing; v[kPhase] = d.phase; v[kPump] = d.pump; v[kSwell] = d.swell;
             v[kMonoFreq] = d.mono; v[kSubCut] = d.subcut; v[kDrive] = d.drive; v[kTilt] = d.tilt;
@@ -546,9 +611,17 @@ private:
                 v[(size_t)sp(s, sTone)] = x.tone; v[(size_t)sp(s, sChar)] = x.chr; v[(size_t)sp(s, sTime)] = x.time;
                 v[(size_t)sp(s, sOffbeat)] = x.off; v[(size_t)sp(s, sGroove)] = x.grv ? 1.0f : 0.0f;
             }
+            return v;
+        };
+        for (int p = 0; p < kPresets; ++p)
+        {
+            const std::vector<float> v = values(defs[p], p);
             for (int i = 0; i < kNumParams; ++i) factory_[p][i] = table_[p][i] = v[(size_t)i];
-            addProgram(kPresetNames[p], std::move(v));
+            const std::vector<float> e = values(ex[p], p);
+            for (int i = 0; i < kNumParams; ++i) extra_[p][i] = e[(size_t)i];
         }
+        // No addProgram: the factory sounds reach the MPC's preset browser as .xpl files (presets/presets.json),
+        // and the SDK asks for one or the other, not both. These tables stay: they are the live bank's factory state.
         // the parameters start as preset 0
         for (int i = 0; i < kNumParams; ++i) if (isPresetParam(i)) set(i, table_[0][i]);
     }
@@ -593,6 +666,14 @@ private:
         if (p < 0 || p >= kPresets) return;
         for (int i = 0; i < kNumParams; ++i) table_[p][i] = get(i);
         table_[p][kPreset] = (float)p;
+    }
+
+    // The factory sound goes back into the bank and is heard at once.
+    void restoreFactory(int p)
+    {
+        if (p < 0 || p >= kPresets) return;
+        std::memcpy(table_[p], factory_[p], sizeof(table_[p]));
+        applyPreset(p);
     }
 
     // ----- master helpers ------------------------------------------------------------------------
@@ -653,6 +734,7 @@ private:
 
     float table_[kPresets][kNumParams] = {};
     float factory_[kPresets][kNumParams] = {};
+    float extra_[kPresets][kNumParams] = {};   // the 16 browser-only factory sounds (presets.json is made from these)
     float staged_[kPresets][kNumParams] = {};
     std::atomic<bool> stagedValid_{false};
 

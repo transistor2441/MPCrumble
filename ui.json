@@ -22,7 +22,7 @@
         { "param": "Store", "widget": "switch" },
         { "param": "Solo", "widget": "switch" },
         { "param": "Pitch", "widget": "knob", "polarity": "bipolar" },
-        "empty"
+        { "param": "Restore", "widget": "switch" }
       ] },
     { "name": "SLOT 1-2",
       "controls": [
