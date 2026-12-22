@@ -291,6 +291,29 @@ int main(int argc, char** argv)
             std::printf("v1.0 extra state: preset 3 tone %.0f (expect 555)\n", old->table_[2][sp(0, sTone)]);
             delete factoryState; delete user; delete other; delete old;
         }
+        // v1.4: the MPC's preset menu (programs) and the Sound browser
+        {
+            auto run0 = [&](MPCrumble* m) { render(*m, std::vector<float>(256, 0.0f), bpm); };
+            MPCrumble* m = fresh(); m->set(kChangeAt, 0); m->reset();
+            m->set(kOutput, -6.0f); m->set(kKick, -3.0f); m->set(kLink, 3); m->set(kPreset, 5); run0(m);
+            const int target = 20;
+            m->setProgram(target); m->reset(); run0(m);
+            std::printf("program %d '%s': output %.1f kick %.1f link %d slot %d (expect -6 -3 3 5 kept), sound param %d, slot1 module %s\n",
+                        target, m->programName(target), m->get(kOutput), m->get(kKick), m->getInt(kLink), m->getInt(kPreset),
+                        m->getInt(kSound), rumble::moduleNames()[m->getInt(sp(0, sModule))]);
+            m->set(kSound, 45.0f); run0(m);
+            std::printf("Sound browser -> '%s': slot1 module %s, slot still %d\n", m->soundLabel(45).c_str(),
+                        rumble::moduleNames()[m->getInt(sp(0, sModule))], m->getInt(kPreset));
+            // a project load must keep the levels it carries, even though the program number differs
+            std::vector<uint8_t> chunk = m->internalSaveState();
+            MPCrumble* q = fresh(); q->setProgram(3); q->reset(); run0(q);
+            q->internalLoadState(chunk.data(), chunk.size()); q->reset(); run0(q);
+            std::printf("project load: output %.1f link %d (expect -6 3)\n", q->get(kOutput), q->getInt(kLink));
+            int longest = 0; for (int k = 0; k < m->numPrograms(); ++k) longest = std::max(longest, (int)std::strlen(m->programName(k)));
+            std::printf("%d programs, longest name %d chars (max 24); first '%s', last '%s'\n", m->numPrograms(), longest,
+                        m->programName(0), m->programName(m->numPrograms() - 1));
+            delete m; delete q;
+        }
         // a whole set: switch presets every bar, check for clicks (largest sample jump vs. no-switch run)
         {
             auto in2 = makeKicks(bpm, 64, 50.0f);
@@ -301,36 +324,6 @@ int main(int argc, char** argv)
             std::printf("16 switches, one per bar: finite %d, peak %.1f dB\n", finite(r.L) && finite(r.R), peakDb(r.L));
             delete p;
         }
-    }
-
-    if (mode == "json")   // writes presets/presets.json from the factory bank (run from the repo root)
-    {
-        const char* const* folders = kPresetFolders;
-        MPCrumble* p = fresh();
-        FILE* f = std::fopen("presets/presets.json", "w");
-        std::fprintf(f, "{\n  \"presets\": [\n");
-        for (int k = 0; k < kPresets + kExtras; ++k)
-        {
-            const bool ex = k >= kPresets; const int pr = ex ? k - kPresets : k;
-            std::fprintf(f, "    { \"number\": %d, \"folder\": \"%s\", \"name\": \"%s\",\n      \"values\": {", k,
-                         ex ? kExtraFolders[pr] : folders[pr], ex ? kExtraNames[pr] : kPresetNames[pr]);
-            bool first = true;
-            for (int i = 0; i < kNumParams; ++i)
-            {
-                const mpc::Param& prm = p->param(i);
-                const float v = ex ? p->extra_[pr][i] : p->factory_[pr][i];
-                if (i != kPreset && (!isPresetParam(i) || v == prm.def)) continue;
-                std::fprintf(f, "%s \"%s\": ", first ? "" : ",", prm.id.c_str()); first = false;
-                if (prm.kind == mpc::Param::Kind::Choice) std::fprintf(f, "\"%s\"", prm.choices[(size_t)v].c_str());
-                else if (prm.kind == mpc::Param::Kind::Bool) std::fprintf(f, "%s", v >= 0.5f ? "true" : "false");
-                else std::fprintf(f, "%g", (double)v);
-            }
-            std::fprintf(f, " } }%s\n", k + 1 < kPresets + kExtras ? "," : "");
-        }
-        std::fprintf(f, "  ]\n}\n");
-        std::fclose(f);
-        std::printf("wrote presets/presets.json\n");
-        delete p;
     }
 
     if (mode == "all" || mode == "hilbert")

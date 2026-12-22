@@ -84,6 +84,7 @@ enum ParamIndex
     kStore,        // write the current sound into the current preset (springs back)
     kSlot0,        // then 7 parameters per slot
     kRestore = kSlot0 + kSlots * 7,   // v1.1: put the factory sound back into the current preset (springs back)
+    kSound,        // v1.4: browse all factory sounds by category (loads the sound, keeps the slot)
     kNumParams
 };
 enum SlotParam { sModule = 0, sLevel, sTone, sChar, sTime, sOffbeat, sGroove, kSlotParams };
@@ -94,10 +95,23 @@ inline bool isPresetParam(int i)
     switch (i)
     {
         case kOutput: case kKick: case kSolo: case kPreset: case kChangeAt: case kLink:
-        case kSens: case kTuneMode: case kTuneNote: case kStore: case kRestore:
+        case kSens: case kTuneMode: case kTuneNote: case kStore: case kRestore: case kSound:
             return false;
         default:
             return true;
+    }
+}
+
+// What a program change from the MPC's preset menu leaves alone: the levels, the live controls and the slot.
+inline bool isPerformanceParam(int i)
+{
+    switch (i)
+    {
+        case kOutput: case kKick: case kSolo: case kPreset: case kChangeAt: case kLink:
+        case kSens: case kTuneMode: case kTuneNote:
+            return true;
+        default:
+            return false;
     }
 }
 
@@ -135,7 +149,7 @@ public:
         i.name = "MPCrumble";
         i.vendor = "transistor2441";
         i.uniqueId = MPC_FOURCC('C', 'J', '1', 'n');   // == "uid" in plugin.json
-        i.version = 1300;
+        i.version = 1400;
         i.isInstrument = false;
         i.numInputs = 2;
         i.numOutputs = 2;
@@ -147,14 +161,15 @@ public:
     MPCrumble() : mpc::Plugin(makeInfo())
     {
         using namespace mpc;
-        std::vector<std::string> presetChoices(kPresetNames, kPresetNames + kPresets);
+        std::vector<std::string> presetChoices;
+        for (int p = 0; p < kPresets; ++p) presetChoices.push_back(std::to_string(p + 1) + " " + kPresetNames[p]);
         std::vector<std::string> modules(rumble::moduleNames(), rumble::moduleNames() + rumble::kNumModules);
 
         addParam(floatParam ("out",      "Output",    -36.0f, 12.0f, 0.0f, "dB", 1));   // v1.3: -36..+12 like Rumble and Kick
         addParam(floatParam ("rumble",   "Rumble",    -36.0f, 12.0f, 0.0f, "dB", 1));
         addParam(floatParam ("kick",     "Kick",      -36.0f, 12.0f, 0.0f, "dB", 1));   // v1.3: was -36..+6
         addParam(boolParam  ("solo",     "Solo",      false));
-        addParam(choiceParam("preset",   "Preset",    presetChoices, 0));
+        addParam(choiceParam("preset",   "Slot",      presetChoices, 0));   // id stays "preset"; shown as Slot since v1.4
         addParam(choiceParam("changeat", "Change At", {"Now", "Kick", "Beat", "Bar"}, 1));
         addParam(choiceParam("link",     "Link",      {"Off", "A", "B", "C", "D"}, 1));
         addParam(floatParam ("sens",     "Sens",      0.0f, 100.0f, 60.0f, "%", 0));
@@ -192,6 +207,12 @@ public:
             P("grv", "Groove");  addParam(boolParam(id, name, false));
         }
         addParam(boolParam("restore", "Restore", false));
+        buildSoundList();
+        {
+            std::vector<std::string> names;
+            for (int k = 0; k < kSounds; ++k) names.push_back(soundLabel(k));
+            addParam(choiceParam("sound", "Sound", names, 0));
+        }
         if (numParams() != kNumParams) mpc::log("MPCrumble: parameter count mismatch");
 
         buildFactoryPresets();
@@ -216,6 +237,13 @@ public:
         // After a state load the extra state (the preset table) is waiting in the staging copy.
         if (stagedValid_.exchange(false, std::memory_order_acq_rel))
             std::memcpy(table_, staged_, sizeof(table_));
+        // A program picked in the MPC's preset menu sets every parameter; put back the ones a sound should not
+        // touch (levels, live controls, slot). A project or preset load (it carries our extra state) is not that.
+        const bool stateLoaded = stateLoaded_.exchange(false, std::memory_order_acq_rel);
+        if (!stateLoaded && perfValid_ && currentProgram() != lastProgram_)
+            for (int i = 0; i < kNumParams; ++i) if (isPerformanceParam(i)) set(i, perf_[i]);
+        lastProgram_ = currentProgram();
+        lastSound_ = getInt(kSound); pendingSound_ = -1;
         det_.reset();
         for (auto& s : slots_) s.reset();
         for (auto& b : subCut_) b.reset();
@@ -243,6 +271,8 @@ public:
 
         // ----- preset requests: Preset parameter, MPCrumble Ctrl, or MIDI if the host sends any ------
         handleRequests(ctx);
+        for (int i = 0; i < kNumParams; ++i) if (isPerformanceParam(i)) perf_[i] = get(i);
+        perfValid_ = true;
         if (getBool(kStore)) { storeCurrent(getInt(kPreset)); set(kStore, 0.0f); }
         if (getBool(kRestore)) { restoreFactory(getInt(kPreset)); set(kRestore, 0.0f); }
 
@@ -262,6 +292,20 @@ public:
             }
             if (now) { applyPreset(pendingPreset_); pendingPreset_ = -1; blocksWaiting_ = 0; }
             else blocksWaiting_ += ctx.numFrames / 64 + 1;
+        }
+        if (pendingSound_ >= 0 && pendingPreset_ < 0)
+        {
+            const int mode = getInt(kChangeAt);
+            bool now = mode == 0 || (!grid && mode >= 2) || (mode == 1 && (hitLastBlock_ || soundWaiting_ > (int)(2.0f * sr_ / 64.0f)));
+            if (!now && mode >= 2 && grid)
+            {
+                const double unit = mode == 2 ? 1.0 : (double)tr.timeSigNumerator * 4.0 / (double)tr.timeSigDenominator;
+                const double origin = mode == 2 ? 0.0 : tr.barStartPpq;
+                const double endPpq = tr.ppqPos + (double)ctx.numFrames * bpm / 60.0 / sr_;
+                if (std::floor((endPpq - origin) / unit) > std::floor((tr.ppqPos - origin) / unit)) now = true;
+            }
+            if (now) { applySound(pendingSound_); pendingSound_ = -1; soundWaiting_ = 0; }
+            else soundWaiting_ += ctx.numFrames / 64 + 1;
         }
 
         // ----- per block: settings ------------------------------------------------------------
@@ -452,6 +496,7 @@ public:
     void loadExtraState(const uint8_t* data, size_t size) override
     {
         uint32_t hdr[4] = { 0, 0, 0, 1u };
+        stateLoaded_.store(true, std::memory_order_release);
         if (size < 3 * sizeof(uint32_t)) return;
         std::memcpy(hdr, data, 3 * sizeof(uint32_t));
         if (hdr[0] != 0x524D4254u || (hdr[1] != 1u && hdr[1] != 2u)) return;
@@ -695,9 +740,16 @@ private:
             const std::vector<float> e = values(ex[p], p % kPresets);
             for (int i = 0; i < kNumParams; ++i) extra_[p][i] = e[(size_t)i];
         }
-        // No addProgram: the factory sounds reach the MPC's preset browser as .xpl files (presets/presets.json),
-        // and the SDK asks for one or the other, not both. These tables stay: they are the live bank's factory state.
-        // the parameters start as preset 0
+        // v1.4: the factory sounds are built-in programs again (the MPC's preset menu in the plugin's top bar),
+        // grouped by category, "Category: Name". No .xpl files: the SDK asks for one or the other, never both.
+        for (int k = 0; k < kSounds; ++k)
+        {
+            std::vector<float> v(soundValues(k), soundValues(k) + kNumParams);
+            for (int i = 0; i < kNumParams; ++i) if (isPerformanceParam(i)) v[(size_t)i] = param(i).def;
+            v[kSound] = (float)k;
+            addProgram(soundLabel(k).c_str(), std::move(v));
+        }
+        // the parameters start as slot 1
         for (int i = 0; i < kNumParams; ++i) if (isPresetParam(i)) set(i, table_[0][i]);
     }
 
@@ -706,6 +758,10 @@ private:
         // 1. the Preset parameter moved (screen, Q-Link, automation)
         const int p = getInt(kPreset);
         if (p != lastPresetParam_) { lastPresetParam_ = p; pendingPreset_ = p; blocksWaiting_ = 0; }
+
+        // 1b. the Sound browser moved: any factory sound, into the current sound (the slot stays)
+        const int snd = getInt(kSound);
+        if (snd != lastSound_) { lastSound_ = snd; pendingSound_ = snd; soundWaiting_ = 0; }
 
         // 2. MPCrumble Ctrl, on this instance's link
         const int link = getInt(kLink);
@@ -728,6 +784,46 @@ private:
         pendingPreset_ = preset; blocksWaiting_ = 0;
         lastPresetParam_ = preset;
         set(kPreset, (float)preset);   // the screen shows the preset that is coming
+    }
+
+    void applySound(int k)
+    {
+        if (k < 0 || k >= kSounds) return;
+        const float* v = soundValues(k);
+        for (int i = 0; i < kNumParams; ++i) if (isPresetParam(i)) set(i, v[i]);
+    }
+
+    // ----- the factory sound list: the 16 slot sounds and the 40 others, grouped by category ----------------
+    static constexpr int kSounds = kPresets + kExtras;
+    static int categoryRank(const char* c)
+    {
+        static const char* order[] = { "Driving", "Deep", "Hypnotic", "Industrial", "Groove", "Bassline", "Texture" };
+        for (int i = 0; i < 7; ++i) if (std::strcmp(order[i], c) == 0) return i;
+        return 7;
+    }
+    void buildSoundList()
+    {
+        int n = 0;
+        for (int r = 0; r <= 7; ++r)
+        {
+            for (int p = 0; p < kPresets; ++p) if (categoryRank(kPresetFolders[p]) == r) soundRef_[n++] = p;
+            for (int e = 0; e < kExtras; ++e) if (categoryRank(kExtraFolders[e]) == r) soundRef_[n++] = kPresets + e;
+        }
+    }
+    // "Category: Name", within the 24 characters a VST2 program name may have
+    std::string soundLabel(int k) const
+    {
+        const int ref = soundRef_[k];
+        const char* cat = ref < kPresets ? kPresetFolders[ref] : kExtraFolders[ref - kPresets];
+        const char* name = ref < kPresets ? kPresetNames[ref] : kExtraNames[ref - kPresets];
+        std::string s = std::string(cat) + ": " + name;
+        if (s.size() > 24) s = std::string(cat).substr(0, 3) + ": " + name;
+        return s;
+    }
+    const float* soundValues(int k) const
+    {
+        const int ref = soundRef_[k];
+        return ref < kPresets ? factory_[ref] : extra_[ref - kPresets];
     }
 
     void applyPreset(int p)
@@ -815,6 +911,12 @@ private:
     std::atomic<bool> stagedValid_{false};
 
     int lastPresetParam_ = 0, pendingPreset_ = -1, blocksWaiting_ = 0;
+    int soundRef_[kPresets + kExtras] = {};
+    int lastSound_ = 0, pendingSound_ = -1, soundWaiting_ = 0;
+    float perf_[kNumParams] = {};
+    bool perfValid_ = false;
+    int lastProgram_ = 0;
+    std::atomic<bool> stateLoaded_{false};
     mpcrumble::Bus* bus_ = nullptr;
     int lastLink_ = 0;
     uint32_t busSeq_ = 0;
