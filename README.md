@@ -86,7 +86,7 @@ L'accord suit la hauteur du kick, mesurée entre 60 et 200 ms après chaque frap
 - Hauteur suivie à ±0,5 Hz (42,5 / 50,3 / 58,1 / 65,1 Hz pour 42 / 50 / 58 / 65).
 - Les 15 modules sortent entre −10,6 et −13,8 dB RMS en solo, et les 40 presets entre −8,5 et −12,7 dB.
 - host_sim du SDK : 20 PASS, 0 avertissement, 0 échec.
-- CPU sur desktop : 0,28 % du temps réel sans slot, 0,4–0,8 % pour les presets, 0,55–1,2 % avec 4 slots du même module. Le SDK estime le facteur pour un Cortex-A17 (machines 32 bits : Force, Live, One et X de première génération) à ×15–25, soit environ 6–19 % d'un cœur pour les presets. Les machines 64 bits (Live II, Live III, One+, Key 61, X SE) sont plus rapides. Ces chiffres **restent à confirmer sur la machine**.
+- CPU sur desktop : 0,28 % du temps réel sans slot, 0,4–0,8 % pour les presets, 0,55–1,2 % avec 4 slots du même module. Le SDK estime le facteur pour les MPC 32 bits (Cortex-A17 : Live, Live II, One, One+, X, X SE, Key, Force) à ×15–25, soit environ 6–19 % d'un cœur pour les presets. La Live III (64 bits) est nettement plus rapide. Ces chiffres **restent à confirmer sur la machine**.
 
 ## Limites connues (v1)
 
