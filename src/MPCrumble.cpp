@@ -11,7 +11,7 @@
 //     Kick detector (low band, adaptive threshold) ──► hit + kick pitch (or a manual note)      │
 //            │                                                                                   │
 //            ▼  four slots in parallel, each: Module ─► Tone (LP) ─► Offbeat delay ─► Level      │
-//     VERB SOG PULS FUND PULL BEAT DRONE KESSEL WALZE DRIFT GRAIN   (Groove: pumped per beat)   │
+//     VERB SOG PULS FUND PULL BEAT DRONE KESSEL WALZE DRIFT GRAIN GATE ROLL REVERSE TAPE           │
 //            │                                                                                   │
 //            ▼  rumble bus                                                                       │
 //     Duck (kick or grid trigger, swing, phase, 4 curves) ─► Sub Cut ─► Bass Mono ─► Tilt        │
@@ -49,6 +49,7 @@ namespace {
 
 constexpr int kSlots = 4;
 constexpr int kPresets = 16;
+constexpr int kExtras = 24;    // browser-only factory sounds (.xpl), not in the live bank
 
 // Parameter order is permanent once a project exists. Append new parameters at the end.
 enum ParamIndex
@@ -104,12 +105,14 @@ const char* kPresetNames[kPresets] = {
     "Roller", "Deep Roll", "Offbeat Pump", "Swell", "Hypno Echo", "Industrial", "Kessel", "Sub Heavy",
     "Reese", "FM Drone", "Grain Fog", "Drift", "Gallop", "Walzwerk", "Dub Space", "Full Stack" };
 
-[[maybe_unused]] const char* kExtraNames[kPresets] = {   // used by presets.json generation (tests/harness.cpp)
+[[maybe_unused]] const char* kExtraNames[kExtras] = {   // used by presets.json generation (tests/harness.cpp)
     "Warehouse", "Berghain Low", "Acid Rumble", "Tribal Roll", "Shuffle", "Sub Pulse", "Octave Stack", "Bell Drone",
-    "Reese Roller", "Hypno Kessel", "Dust Cloud", "Barber Pole", "Shredder", "Underwater", "Reverse Wash", "Peak Time" };
-[[maybe_unused]] const char* kExtraFolders[kPresets] = {
+    "Reese Roller", "Hypno Kessel", "Dust Cloud", "Barber Pole", "Shredder", "Underwater", "Reverse Wash", "Peak Time",
+    "Gated Room", "Chopped Wash", "Rolling Low", "Octave Roller", "Acid Line", "Backwards", "Dub Tape", "Worn Tape" };
+[[maybe_unused]] const char* kExtraFolders[kExtras] = {
     "Classic", "Classic", "Pump", "Pump", "Pump", "Pump", "Tuned", "Tuned",
-    "Tuned", "Tuned", "Texture", "Texture", "Texture", "Texture", "Classic", "Classic" };
+    "Tuned", "Tuned", "Texture", "Texture", "Texture", "Texture", "Classic", "Classic",
+    "Pattern", "Pattern", "Pattern", "Pattern", "Pattern", "Texture", "Texture", "Texture" };
 
 const char* kNoteNames[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
 
@@ -124,7 +127,7 @@ public:
         i.name = "MPCrumble";
         i.vendor = "transistor2441";
         i.uniqueId = MPC_FOURCC('C', 'J', '1', 'n');   // == "uid" in plugin.json
-        i.version = 1100;
+        i.version = 1200;
         i.isInstrument = false;
         i.numInputs = 2;
         i.numOutputs = 2;
@@ -321,6 +324,10 @@ public:
         hitLastBlock_ = false;
         rumble::SampleCtx sc;
         sc.beatSamples = beatSamples;
+        // the bar position in 16ths for GATE and ROLL: from the transport, or from a clock locked to the kicks
+        double pos16 = grid ? std::fmod(tr.ppqPos, 4.0) * 4.0 : freeClock_ * 4.0;
+        if (pos16 < 0.0) pos16 += 16.0;
+        const double step16 = grid ? ppqPerSample * 4.0 : 4.0 / (double)beatSamples;
 
         for (int i = 0; i < ctx.numFrames; ++i)
         {
@@ -333,8 +340,13 @@ public:
                 const float base = manual ? manualHz : det_.kickHz();
                 tunedHz_ = clamp(base * pitchRatio, 20.0f, 400.0f);
                 if (duckSrc == 1 || (duckSrc >= 2 && !grid)) duckT_ = 0.0f;
+                if (!grid) { freeClock_ = std::round(freeClock_); pos16 = std::fmod(freeClock_, 4.0) * 4.0; }
             }
             sc.tunedHz = tunedHz_;
+            sc.pos16 = (float)pos16;
+            pos16 += step16;
+            if (pos16 >= 16.0) pos16 -= 16.0;
+            if (!grid) { freeClock_ += 1.0 / (double)beatSamples; if (freeClock_ >= 4096.0) freeClock_ -= 4096.0; }
 
             // grid: duck triggers (with swing and phase) and the groove pump's position in the beat
             float pump = 1.0f;
@@ -486,6 +498,10 @@ public:
                     case rumble::kKessel: std::snprintf(buf, sizeof buf, "fb %.0f%%", (double)(50.0f + 60.0f * t)); break;
                     case rumble::kDrift: std::snprintf(buf, sizeof buf, "fb %.0f%%", (double)(88.0f * t)); break;
                     case rumble::kGrain: std::snprintf(buf, sizeof buf, "%.0fms", (double)rumble::grainMs(t)); break;
+                    case rumble::kGate: out = rumble::gatePattern(t).name; return true;
+                    case rumble::kRoll: out = rumble::rollPattern(t).name; return true;
+                    case rumble::kReverse: std::snprintf(buf, sizeof buf, "%.2fb", (double)rumble::reverseBeats(t)); break;
+                    case rumble::kTape: rumble::pulsDivision(t, &name); out = name; return true;
                     default: std::snprintf(buf, sizeof buf, "%.0f%%", (double)v); break;
                 }
                 out = buf; return true;
@@ -498,6 +514,10 @@ public:
                     case rumble::kDrift: std::snprintf(buf, sizeof buf, "%.1fHz", (double)rumble::driftHz(c)); break;
                     case rumble::kGrain: std::snprintf(buf, sizeof buf, "+-%.1fst", (double)(12.0f * c)); break;
                     case rumble::kBeat: std::snprintf(buf, sizeof buf, c > 0.6f ? "Reese %.0f" : "%.0f%%", (double)v); break;
+                    case rumble::kGate: std::snprintf(buf, sizeof buf, "len %.0f%%", (double)(15.0f + 85.0f * c)); break;
+                    case rumble::kRoll: std::snprintf(buf, sizeof buf, "%.0fms", (double)(40.0f + 260.0f * c)); break;
+                    case rumble::kReverse: std::snprintf(buf, sizeof buf, "%.1fs", (double)(0.6f + 3.4f * c)); break;
+                    case rumble::kTape: std::snprintf(buf, sizeof buf, "wear %.0f", (double)v); break;
                     default: std::snprintf(buf, sizeof buf, "%.0f%%", (double)v); break;
                 }
                 out = buf; return true;
@@ -558,7 +578,7 @@ private:
 
         // v1.1: 16 more factory sounds. They live only in the MPC's preset browser (.xpl), not in the live bank:
         // load one, then STORE it into a slot. Extra n opens on slot n, the slot STORE would write it to.
-        Def ex[kPresets];
+        Def ex[kExtras];
         //                    module   level  tone  char  time  off  grv
         ex[0]  = D({ { kVerb,    0,  220,  45, 75, 0, false }, { kFund, -8, 170, 25, 35, 0, false } });      // Warehouse
         ex[0].drive = 35; ex[0].glue = 20; ex[0].rel = 260;
@@ -595,6 +615,23 @@ private:
         // loudness trims, measured with the test kick (solo RMS near -11 dB)
         ex[2].rumble = -1.5f; ex[3].rumble = 4.0f; ex[4].rumble = 4.0f; ex[5].rumble = 7.0f; ex[7].rumble = -5.0f;
         ex[9].rumble = -1.5f; ex[11].rumble = -2.0f; ex[13].rumble = -3.0f; ex[14].rumble = 7.0f;
+        // v1.2: the pattern and tape engines. Time picks the pattern: (index + 0.5) / 8 * 100.
+        //                    module    level  tone  char  time  off  grv
+        ex[16] = D({ { kGate,     0,  260,  60,  6, 0, false }, { kFund, -9, 170, 20, 30, 0, false } });     // Gated Room
+        ex[17] = D({ { kGate,     0,  300,  35, 31, 0, false }, { kReverse, -4, 260, 40, 60, 0, false } });  // Chopped Wash
+        ex[17].depth = 95; ex[17].rel = 80;
+        ex[18] = D({ { kRoll,     0,  220,  35,  6, 0, false }, { kVerb, -9, 200, 25, 40, 0, false } });     // Rolling Low
+        ex[18].mono = 150;
+        ex[19] = D({ { kRoll,     0,  260,  45, 44, 0, false }, { kVerb, -8, 220, 30, 40, 0, false } });     // Octave Roller
+        ex[20] = D({ { kRoll,     0,  700,  85, 81, 0, false }, { kTape, -8, 400, 50, 58, 0, false } });     // Acid Line
+        ex[20].drive = 40; ex[20].tilt = 2;
+        ex[21] = D({ { kReverse,  0,  300,  55, 90, 0, false }, { kFund, -9, 170, 20, 30, 0, false } });     // Backwards
+        ex[21].depth = 100; ex[21].rel = 40;
+        ex[22] = D({ { kTape,     0,  280,  35, 58, 0, false }, { kVerb, -7, 200, 25, 55, 0, false } });     // Dub Tape
+        ex[22].rel = 300; ex[22].width = 120;
+        ex[23] = D({ { kTape,     0,  350,  90, 42, 0, true }, { kGate, -6, 300, 45, 94, 0, false } });      // Worn Tape
+        ex[23].pump = 40; ex[23].drive = 30;
+        ex[17].rumble = -2.0f; ex[20].rumble = 2.5f; ex[21].rumble = -1.5f; ex[22].rumble = -1.5f; ex[23].rumble = -3.0f;
 
         auto values = [&](const Def& d, int slot) {
             std::vector<float> v((size_t)numParams());
@@ -617,7 +654,10 @@ private:
         {
             const std::vector<float> v = values(defs[p], p);
             for (int i = 0; i < kNumParams; ++i) factory_[p][i] = table_[p][i] = v[(size_t)i];
-            const std::vector<float> e = values(ex[p], p);
+        }
+        for (int p = 0; p < kExtras; ++p)
+        {
+            const std::vector<float> e = values(ex[p], p % kPresets);
             for (int i = 0; i < kNumParams; ++i) extra_[p][i] = e[(size_t)i];
         }
         // No addProgram: the factory sounds reach the MPC's preset browser as .xpl files (presets/presets.json),
@@ -729,12 +769,13 @@ private:
     float glueAtk_ = 0, glueRel_ = 0, glueEnv_ = 0, glueGain_ = 1;
     float lastMono_ = -1, lastSubCut_ = -1, lastTilt_ = 999;
     double prevGridPos_ = -1.0;
+    double freeClock_ = 0.0;   // beats, when the transport is stopped: snapped to the beat on every kick
     float tunedHz_ = 55.0f;
     bool hitLastBlock_ = false;
 
     float table_[kPresets][kNumParams] = {};
     float factory_[kPresets][kNumParams] = {};
-    float extra_[kPresets][kNumParams] = {};   // the 16 browser-only factory sounds (presets.json is made from these)
+    float extra_[kExtras][kNumParams] = {};   // the 16 browser-only factory sounds (presets.json is made from these)
     float staged_[kPresets][kNumParams] = {};
     std::atomic<bool> stagedValid_{false};
 

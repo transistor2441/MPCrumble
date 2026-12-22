@@ -1,6 +1,6 @@
-# MPCrumble v1.1
+# MPCrumble v1.2
 
-Générateur de rumble techno pour MPC, en **effet d'insert** sur la piste du kick. Il détecte les kicks, suit leur hauteur, et construit un rumble à partir de 4 slots en parallèle (11 modules), ducké sous chaque kick, mono dans le grave, limité. Le kick passe intact (niveau `Kick`). Inspiré des possibilités de Rumble Forge (Kreuzberg Audio), écrit de zéro.
+Générateur de rumble techno pour MPC, en **effet d'insert** sur la piste du kick. Il détecte les kicks, suit leur hauteur, et construit un rumble à partir de 4 slots en parallèle (15 modules), ducké sous chaque kick, mono dans le grave, limité. Le kick passe intact (niveau `Kick`). Inspiré des possibilités de Rumble Forge (Kreuzberg Audio), écrit de zéro.
 
 16 presets se changent **en live** : avec le paramètre `Preset` (écran, Q-Link, automation) ou en MIDI (notes, CC, Program Change) via l'instrument compagnon **MPCrumble Ctrl**, puisque la MPC n'envoie aucun MIDI aux effets.
 
@@ -43,7 +43,7 @@ Trois niveaux, du plus rapide au plus durable :
 |---|---|---|
 | Banque live (16 slots) | Choisir un slot avec `Preset`, régler, puis **STORE** : le son entre dans le slot. **RESTORE** remet le son d'usine du slot. | Dans le projet MPC, et dans tout preset utilisateur enregistré ensuite |
 | Preset utilisateur MPC | Le menu de presets de la MPC → enregistrer. La MPC écrit un `.xpl` dans son dossier `Plugin Presets` (banque *User*). Il contient le son courant **et** la banque live des 16 slots, si elle a été modifiée. | Sur le disque de la MPC, réutilisable dans tous les projets |
-| Presets d'usine | **32 sons** rangés en dossiers Classic, Pump, Tuned et Texture (banque *Factory*) : les 16 de la banque live, plus 16 qu'on ne trouve que dans le navigateur (Warehouse, Berghain Low, Acid Rumble, Tribal Roll, Shuffle, Sub Pulse, Octave Stack, Bell Drone, Reese Roller, Hypno Kessel, Dust Cloud, Barber Pole, Shredder, Underwater, Reverse Wash, Peak Time). Pour en jouer un en live, charge-le puis STORE dans un slot : le knob `Preset` indique le slot qu'il occupera. | Dans `Presets/` du dossier du plugin |
+| Presets d'usine | **40 sons** rangés en dossiers Classic, Pump, Tuned, Texture et Pattern (banque *Factory*) : les 16 de la banque live, plus 24 qu'on ne trouve que dans le navigateur (Warehouse, Berghain Low, Acid Rumble, Tribal Roll, Shuffle, Sub Pulse, Octave Stack, Bell Drone, Reese Roller, Hypno Kessel, Dust Cloud, Barber Pole, Shredder, Underwater, Reverse Wash, Peak Time, et pour les moteurs de la v1.2 Gated Room, Chopped Wash, Rolling Low, Octave Roller, Acid Line, Backwards, Dub Tape, Worn Tape). Pour en jouer un en live, charge-le puis STORE dans un slot : le knob `Preset` indique le slot qu'il occupera. | Dans `Presets/` du dossier du plugin |
 
 Charger un preset d'usine, ou un preset utilisateur enregistré avant tout STORE, change le son mais **laisse la banque live telle qu'elle est**. Charger un preset utilisateur qui contient une banque modifiée remplace la banque. Un preset MPC est un état complet du plugin : il rappelle aussi Output, Kick, Link et Change At tels qu'ils étaient à l'enregistrement.
 
@@ -71,6 +71,12 @@ Pour transformer des presets enregistrés sur la MPC en presets d'usine du plugi
 | WALZE | Redresseur, wavefolder et octave basse sur le corps du kick prolongé | pli | décroissance |
 | DRIFT | Décalage de fréquence BLU (Hilbert) avec feedback au 1/16 : le rumble glisse | décalage 0,5–25 Hz | feedback |
 | GRAIN | Gèle 150 ms de kick et les rejoue en nuage de 8 grains stéréo | dispersion de hauteur et de stéréo | taille de grain 25–150 ms |
+| GATE | La réverbe du kick hachée par un motif de 16 pas calé sur la mesure | longueur de chaque pas (15–100 %) | motif : Offbeat, Gallop, Roll, Stutter, Syncope, Dotted, Tresillo, Full |
+| ROLL | Ligne de basse roulante : une note courte sur chaque pas actif, accordée sur le kick | décroissance 40–300 ms, et du sinus vers la dent de scie | motif : Roll, Offbeat, Gallop, Octave, Fifth, Minor, Acid, Sparse |
+| REVERSE | La réverbe du kick enregistrée après chaque frappe puis rejouée à l'envers, pour finir pile sur le kick suivant | durée de la réverbe 0,6–4 s | longueur 1/16–1 temps |
+| TAPE | Écho à bande : pleurage, scintillement et saturation dans la boucle, timbre qui s'assombrit avec l'usure | usure | division 1/16…3/8 |
+
+GATE et ROLL suivent la mesure du transport ; à l'arrêt, une horloge calée sur les kicks prend le relais (mesure en 4/4).
 
 L'accord suit la hauteur du kick, mesurée entre 60 et 200 ms après chaque frappe. Les modules accordés utilisent la mesure du kick précédent. En mode Manual, c'est `Note` qui fait foi. `Pitch` transpose les deux.
 
@@ -78,9 +84,9 @@ L'accord suit la hauteur du kick, mesurée entre 60 et 200 ms après chaque frap
 
 - Détection : 32/32 kicks de 42 à 65 Hz, à 0 dB comme à −16 dB, sans fausse détection avec des charleys forts sur les contretemps, et 32/32 avec des kicks à la croche.
 - Hauteur suivie à ±0,5 Hz (42,5 / 50,3 / 58,1 / 65,1 Hz pour 42 / 50 / 58 / 65).
-- Les 11 modules sortent entre −10,6 et −13,8 dB RMS en solo (niveaux équilibrés).
+- Les 15 modules sortent entre −10,6 et −13,8 dB RMS en solo, et les 40 presets entre −8,5 et −12,7 dB.
 - host_sim du SDK : 20 PASS, 0 avertissement, 0 échec.
-- CPU sur desktop : 0,23 % du temps réel sans slot, 0,4–0,8 % pour les presets, 0,5–1 % avec 4 slots du même module. Le SDK estime le facteur pour un Cortex-A17 (Live II, Force, One) à ×15–25, soit environ 6–19 % d'un cœur pour les presets. Ces chiffres **restent à confirmer sur la machine**. La Live III a un CPU 64 bits nettement plus rapide.
+- CPU sur desktop : 0,28 % du temps réel sans slot, 0,4–0,8 % pour les presets, 0,55–1,2 % avec 4 slots du même module. Le SDK estime le facteur pour un Cortex-A17 (machines 32 bits : Force, Live, One et X de première génération) à ×15–25, soit environ 6–19 % d'un cœur pour les presets. Les machines 64 bits (Live II, Live III, One+, Key 61, X SE) sont plus rapides. Ces chiffres **restent à confirmer sur la machine**.
 
 ## Limites connues (v1)
 
@@ -94,7 +100,7 @@ L'accord suit la hauteur du kick, mesurée entre 60 et 200 ms après chaque frap
 ## Fichiers
 
 - `src/MPCrumble.cpp` : paramètres, presets, changement en live, duck, pump, master, limiteur.
-- `src/rumble_dsp.h` : détecteur de kick et de hauteur, FDN, Hilbert, les 11 modules.
+- `src/rumble_dsp.h` : détecteur de kick et de hauteur, FDN, Hilbert, les 15 modules.
 - `src/rumble_bus.h` : le lien avec MPCrumble Ctrl (copie identique dans les deux projets).
 - `presets/presets.json` : les presets d'usine (`.xpl`), généré depuis la banque d'usine du code par `tests/harness.cpp` (mode `json`).
 

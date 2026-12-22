@@ -68,6 +68,7 @@ static Run render(MPCrumble& p, const std::vector<float>& in, float bpm, int blo
         if (perBlock) perBlock(bi, ppq);
         for (int i = 0; i < n; ++i) bl[i] = br[i] = in[pos + i];
         float* ins[2] = { bl.data(), br.data() };
+        mpc::ScopedDenormalsOff noDenormals;   // what the framework's VST2 wrapper does around every process()
         mpc::ProcessContext ctx;
         ctx.inputs = ins; ctx.outputs = ins; ctx.numInputs = ctx.numOutputs = 2; ctx.numFrames = n; ctx.sampleRate = SR;
         ctx.transport.valid = ctx.transport.playing = ctx.transport.tempoValid = ctx.transport.ppqValid = true;
@@ -168,7 +169,7 @@ int main(int argc, char** argv)
             delete p; delete q;
         }
         std::printf("-- browser-only extras --\n");
-        for (int pr = 0; pr < kPresets; ++pr)
+        for (int pr = 0; pr < kExtras; ++pr)
         {
             auto load = [&](MPCrumble* m) { for (int i = 0; i < kNumParams; ++i) if (isPresetParam(i)) m->set(i, m->extra_[pr][i]); m->reset(); };
             MPCrumble* p = fresh(); load(p); Run full = render(*p, in, bpm);
@@ -309,9 +310,9 @@ int main(int argc, char** argv)
         MPCrumble* p = fresh();
         FILE* f = std::fopen("presets/presets.json", "w");
         std::fprintf(f, "{\n  \"presets\": [\n");
-        for (int k = 0; k < 2 * kPresets; ++k)
+        for (int k = 0; k < kPresets + kExtras; ++k)
         {
-            const int pr = k % kPresets; const bool ex = k >= kPresets;
+            const bool ex = k >= kPresets; const int pr = ex ? k - kPresets : k;
             std::fprintf(f, "    { \"number\": %d, \"folder\": \"%s\", \"name\": \"%s\",\n      \"values\": {", k,
                          ex ? kExtraFolders[pr] : folders[pr], ex ? kExtraNames[pr] : kPresetNames[pr]);
             bool first = true;
@@ -325,7 +326,7 @@ int main(int argc, char** argv)
                 else if (prm.kind == mpc::Param::Kind::Bool) std::fprintf(f, "%s", v >= 0.5f ? "true" : "false");
                 else std::fprintf(f, "%g", (double)v);
             }
-            std::fprintf(f, " } }%s\n", k + 1 < 2 * kPresets ? "," : "");
+            std::fprintf(f, " } }%s\n", k + 1 < kPresets + kExtras ? "," : "");
         }
         std::fprintf(f, "  ]\n}\n");
         std::fclose(f);

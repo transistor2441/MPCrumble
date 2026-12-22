@@ -11,13 +11,16 @@
 
 #include "dsp/math.h"
 #include "dsp/onepole.h"
+#include "dsp/smoother.h"
 #include "dsp/biquad.h"
 #include "dsp/svf.h"
 #include "dsp/delay_line.h"
 #include "dsp/oscillator.h"
 #include "dsp/noise.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <vector>
 
@@ -208,12 +211,14 @@ private:
 // ------------------------------------------------------------------------------------------------
 // The modules
 // ------------------------------------------------------------------------------------------------
-enum Module { kOff = 0, kVerb, kSog, kPuls, kFund, kPull, kBeat, kDrone, kKessel, kWalze, kDrift, kGrain, kNumModules };
+// Order is permanent (projects store the number): new modules go at the end.
+enum Module { kOff = 0, kVerb, kSog, kPuls, kFund, kPull, kBeat, kDrone, kKessel, kWalze, kDrift, kGrain,
+              kGate, kRoll, kReverse, kTape, kNumModules };
 
 inline const char* const* moduleNames()
 {
     static const char* n[kNumModules] = { "Off", "VERB", "SOG", "PULS", "FUND", "PULL", "BEAT", "DRONE",
-                                          "KESSEL", "WALZE", "DRIFT", "GRAIN" };
+                                          "KESSEL", "WALZE", "DRIFT", "GRAIN", "GATE", "ROLL", "REVERSE", "TAPE" };
     return n;
 }
 
@@ -235,6 +240,39 @@ inline float pullLength(float time01, const char** name = nullptr)
     if (name) *name = names[i];
     return beats[i];
 }
+// 16-step patterns (bit n = 16th step n of the bar, step 0 = the downbeat kick) used by GATE.
+struct GatePattern { const char* name; uint16_t steps; };
+inline const GatePattern& gatePattern(float time01)
+{
+    static const GatePattern p[8] = {
+        { "Offbeat", 0x4444 },   // the "and" of every beat
+        { "Gallop",  0xCCCC },   // 3rd and 4th 16th of every beat
+        { "Roll",    0xEEEE },   // everything but the kicks
+        { "Stutter", 0xAAAA },   // every other 16th, off the kick
+        { "Syncope", 0x2448 },   // 3, 6, 10, 13
+        { "Dotted",  0x9248 },   // every 3rd 16th: 3, 6, 9, 12, 15
+        { "Tresillo",0x4848 },   // 3, 6, 11, 14
+        { "Full",    0xFFFF } };
+    return p[clamp((int)(time01 * 7.999f), 0, 7)];
+}
+// 16-step note patterns used by ROLL: -128 = rest, otherwise semitones above the kick's note.
+struct RollPattern { const char* name; int8_t notes[16]; };
+inline const RollPattern& rollPattern(float time01)
+{
+    static const int8_t R = -128;
+    static const RollPattern p[8] = {
+        { "Roll",    { R, 0, 0, 0,  R, 0, 0, 0,  R, 0, 0, 0,  R, 0, 0, 0 } },
+        { "Offbeat", { R, R, 0, R,  R, R, 0, R,  R, R, 0, R,  R, R, 0, R } },
+        { "Gallop",  { R, R, 0, 0,  R, R, 0, 0,  R, R, 0, 0,  R, R, 0, 0 } },
+        { "Octave",  { R, 0, 12, 0, R, 0, 12, 0, R, 0, 12, 0, R, 0, 12, 0 } },
+        { "Fifth",   { R, 0, 7, 0,  R, 0, 7, 0,  R, 0, 7, 0,  R, 0, 12, 7 } },
+        { "Minor",   { R, 0, 0, 3,  R, 0, 0, 3,  R, 0, 0, 5,  R, 0, 7, 3 } },
+        { "Acid",    { R, 0, R, 12, R, R, 0, 3,  R, R, 0, 12, R, R, 7, R } },
+        { "Sparse",  { R, R, R, 0,  R, R, R, 0,  R, R, R, 0,  R, R, 0, R } } };
+    return p[clamp((int)(time01 * 7.999f), 0, 7)];
+}
+inline float reverseBeats(float t01) { return 0.25f + 0.75f * t01; }           // 1/16 .. 1 beat
+
 inline float verbT60(float t01) { return 0.25f * std::pow(20.0f, t01); }        // 0.25 .. 5 s
 inline float decaySeconds(float t01) { return 0.04f * std::pow(62.5f, t01); }   // 40 ms .. 2.5 s
 inline float sogBeats(float t01) { return 0.25f + 1.75f * t01; }                 // 1/16 .. 2 beats
@@ -248,6 +286,7 @@ struct SampleCtx
     float beatSamples = 22050;
     bool hit = false;       // a kick was detected on this sample
     float tunedHz = 55;     // fundamental for tuned modules (latched at the hit)
+    float pos16 = 0;        // position in the bar in 16th steps (0..16): transport, or a clock locked to the kicks
 };
 
 // Per-block settings of one slot.
@@ -274,6 +313,10 @@ public:
         offL_.prepare((int)(sr_ * 0.8f) + 4); offR_.prepare((int)(sr_ * 0.8f) + 4);
         driftDelay_.prepare((int)(sr_ * 0.8f) + 4);
         for (auto& g : grainBuf_) g.assign((size_t)kGrainCap, 0.0f);
+        revCap_ = (int)(sr_ * 1.05f);   // one beat down to 57 BPM
+        for (auto& b : revBuf_) b.assign((size_t)revCap_, 0.0f);
+        tapeHp_.setCutoff(35.0f, sr); tapeLp_.setCutoff(1200.0f, sr);
+        gateSmooth_ = onePoleCoeff(2.5f, sr);
         toneL_.setSampleRate(sr); toneR_.setSampleRate(sr);
         pulsBp_.setSampleRate(sr);
         walzeLp_.setCutoff(220.0f, sr); walzeSubLp_.setCutoff(90.0f, sr);
@@ -309,6 +352,9 @@ public:
         toneL_.set(s.toneHz, 0.12f); toneR_.set(s.toneHz, 0.12f);
         const int m = active_;
         if (m == kVerb) fdn_.set(1.0f, verbT60(s.time), 1600.0f + 2400.0f * s.chr);
+        else if (m == kGate) fdn_.set(1.0f, 2.5f, 2200.0f);
+        else if (m == kReverse) fdn_.set(1.2f, 0.6f + 3.4f * s.chr, 1800.0f);
+        else if (m == kTape) tapeLp_.setCutoff(1400.0f - 800.0f * s.chr, sr_);
         else if (m == kSog) fdn_.set(1.3f, 3.5f, 1400.0f);
         if (m == kPuls) pulsBp_.set(260.0f + 900.0f * s.chr, 0.25f);
         beatSamples_ = beatSamples;
@@ -362,8 +408,8 @@ private:
     // Output trims so every module sits at a similar loudness (measured with the test kick).
     //                                                  Off   VERB  SOG   PULS  FUND  PULL  BEAT  DRONE
     static constexpr float kModuleGain[kNumModules] = { 0.0f, 1.0f, 2.9f, 1.0f, 2.0f, 0.5f, 2.8f, 2.2f,
-    //                                                  KESSEL WALZE DRIFT GRAIN
-                                                        0.55f, 0.42f, 0.8f, 0.73f };
+    //                                                  KESSEL WALZE DRIFT GRAIN GATE ROLL REVERSE TAPE
+                                                        0.55f, 0.42f, 0.8f, 0.73f, 1.3f, 1.6f, 2.4f, 0.58f };
 
     void resetVoice()
     {
@@ -375,6 +421,9 @@ private:
         for (auto& g : grains_) g.active = false;
         grainHave_ = false; capturing_ = false; capPos_ = 0; spawnTimer_ = 0.0f;
         pullLen_ = 1.0f; hold_ = 0.0f;
+        gate_ = 0.0f; prevStep_ = -1; rollEnv_ = 0.0f;
+        revRec_ = 0; revRecLen_ = 0; revPlay_ = -1; revPlayLen_ = 0; revWait_ = 0; revIdx_ = 0;
+        wowPh_ = 0.0f; flutPh_ = 0.0f;
     }
 
     void onHit(const SampleCtx& c)
@@ -398,6 +447,20 @@ private:
             case kGrain:
                 captureIdx_ = grainHave_ ? 1 - playIdx_ : 0; capPos_ = 0; capturing_ = true;
                 break;
+            case kReverse:
+            {
+                // what was recorded since the last kick plays backwards, timed to end on the next kick
+                const int len = clamp((int)(reverseBeats(settings_.time) * beatSamples_), 64, revCap_);
+                if (revRecLen_ > 64)
+                {
+                    revPlay_ = revIdx_; revPlayLen_ = std::min(revRecLen_, len);
+                    revPlayPos_ = revPlayLen_ - 1;
+                    revWait_ = std::max(0, (int)beatSamples_ - revPlayLen_);
+                }
+                revIdx_ = 1 - revIdx_; revRec_ = 0; revRecLen_ = 0;
+                fdn_.reset();
+                break;
+            }
             default: break;
         }
     }
@@ -535,6 +598,77 @@ private:
                 l = up; r = down;
                 break;
             }
+            case kGate:   // the room's tail chopped by a 16-step pattern on the grid
+            {
+                const float k = 1.8f;
+                fdn_.process(fastTanh(x * k) / std::sqrt(k), l, r);
+                const int step = (int)c.pos16 & 15;
+                const float inStep = c.pos16 - std::floor(c.pos16);
+                const float duty = 0.15f + 0.85f * s.chr;
+                const float target = ((gatePattern(s.time).steps >> step) & 1u) && inStep < duty ? 1.0f : 0.0f;
+                gate_ += gateSmooth_ * (target - gate_);
+                l *= gate_ * 1.6f; r *= gate_ * 1.6f;
+                break;
+            }
+            case kRoll:   // a rolling bassline: one short note on every active 16th, tuned to the kick
+            {
+                const int step = (int)c.pos16 & 15;
+                if (step != prevStep_)
+                {
+                    prevStep_ = step;
+                    const int n = rollPattern(s.time).notes[step];
+                    if (n != -128)
+                    {
+                        const float f = hz_ * semitonesToRatio((float)n);
+                        sineA_.setFrequency(f); sawA_.setFrequency(f);
+                        rollEnv_ = 1.0f;
+                    }
+                }
+                rollEnv_ *= decayCoeff(0.04f + 0.26f * s.chr);
+                const float body = sineA_.process() * (1.0f - 0.6f * s.chr) + sawA_.process() * 0.6f * s.chr;
+                const float atk = std::fmin(1.0f, (1.0f - rollEnv_) * 400.0f + 0.05f);   // ~1 ms click guard
+                l = r = body * rollEnv_ * atk;
+                break;
+            }
+            case kReverse: // the kick's reverb, recorded after each kick and played backwards into the next
+            {
+                float wl, wr;
+                fdn_.process(x, wl, wr);
+                const float wet = 0.5f * (wl + wr);
+                std::vector<float>& rec = revBuf_[revIdx_];
+                if (revRec_ < revCap_) { rec[(size_t)revRec_++] = wet; revRecLen_ = revRec_; }
+                if (revPlay_ >= 0)
+                {
+                    if (revWait_ > 0) --revWait_;
+                    else if (revPlayPos_ >= 0)
+                    {
+                        const float v = revBuf_[revPlay_][(size_t)revPlayPos_];
+                        // 5 ms fades at both ends
+                        const float fadeLen = 0.005f * sr_;
+                        const float done = (float)(revPlayLen_ - 1 - revPlayPos_);
+                        const float g = std::fmin(1.0f, std::fmin(done, (float)revPlayPos_) / fadeLen);
+                        l = v * g; r = v * g;
+                        --revPlayPos_;
+                    }
+                }
+                // a little width: the left channel leads by a few samples
+                revWidth_[revWi_] = l; revWi_ = (revWi_ + 1) & 31;
+                r = revWidth_[(revWi_ + 8) & 31];
+                break;
+            }
+            case kTape:   // tape echo: wow, flutter and saturation in the loop, the tone darkens with wear
+            {
+                const float base = clamp(pulsDivision(s.time) * beatSamples_, 64.0f, (float)echo_.maxDelay() - 400.0f);
+                wowPh_ += 0.55f / sr_; if (wowPh_ >= 1.0f) wowPh_ -= 1.0f;
+                flutPh_ += 6.5f / sr_; if (flutPh_ >= 1.0f) flutPh_ -= 1.0f;
+                const float mod = s.chr * (fastSin01(wowPh_) * 0.0035f + fastSin01(flutPh_) * 0.0004f) * sr_;
+                const float y = echo_.readLinear(base + mod);
+                const float k = 1.0f + 3.0f * s.chr;
+                const float loop = tapeHp_.process(tapeLp_.process(fastTanh(y * k) / std::sqrt(k)));
+                echo_.write(fastTanh(x * (1.0f + s.chr)) * 0.8f + (0.5f + 0.32f * s.chr) * loop);
+                l = y; r = loop;
+                break;
+            }
             case kGrain:  // freeze 150 ms of kick body, replay it as a cloud of 8 grains
             {
                 if (capturing_)
@@ -601,6 +735,11 @@ private:
     PolyBlepOsc sawA_, sawB_;
     OnePoleLP walzeLp_, walzeSubLp_, combLp_[3];
     std::vector<float> grainBuf_[2];
+    std::vector<float> revBuf_[2];
+    int revCap_ = 1, revRec_ = 0, revRecLen_ = 0, revPlay_ = -1, revPlayLen_ = 0, revPlayPos_ = -1, revWait_ = 0, revIdx_ = 0;
+    float revWidth_[32] = {}; int revWi_ = 0;
+    float gate_ = 0, gateSmooth_ = 0, rollEnv_ = 0; int prevStep_ = -1;
+    OnePoleHP tapeHp_; OnePoleLP tapeLp_; float wowPh_ = 0, flutPh_ = 0;
     Grain grains_[kGrains];
     Xorshift32 rng_{0x9E3779B9u};
 

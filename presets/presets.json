@@ -63,6 +63,22 @@
     { "number": 30, "folder": "Classic", "name": "Reverse Wash",
       "values": { "rumble": 7, "preset": "Dub Space", "duckdepth": 100, "duckrel": 40, "s1_mod": "SOG", "s1_tone": 320, "s1_char": 70, "s1_time": 100, "s2_mod": "VERB", "s2_level": -9, "s2_tone": 200, "s2_char": 20, "s2_time": 40 } },
     { "number": 31, "folder": "Classic", "name": "Peak Time",
-      "values": { "preset": "Full Stack", "pump": 35, "drive": 40, "glue": 40, "s1_level": -2, "s1_char": 50, "s2_mod": "FUND", "s2_level": -8, "s2_tone": 180, "s2_char": 30, "s2_time": 30, "s3_mod": "PULS", "s3_level": -6, "s3_tone": 400, "s3_char": 55, "s3_time": 40, "s3_grv": true, "s4_mod": "WALZE", "s4_level": -9, "s4_tone": 600, "s4_char": 60, "s4_time": 40 } }
+      "values": { "preset": "Full Stack", "pump": 35, "drive": 40, "glue": 40, "s1_level": -2, "s1_char": 50, "s2_mod": "FUND", "s2_level": -8, "s2_tone": 180, "s2_char": 30, "s2_time": 30, "s3_mod": "PULS", "s3_level": -6, "s3_tone": 400, "s3_char": 55, "s3_time": 40, "s3_grv": true, "s4_mod": "WALZE", "s4_level": -9, "s4_tone": 600, "s4_char": 60, "s4_time": 40 } },
+    { "number": 32, "folder": "Pattern", "name": "Gated Room",
+      "values": { "preset": "Roller", "s1_mod": "GATE", "s1_tone": 260, "s1_char": 60, "s1_time": 6, "s2_mod": "FUND", "s2_level": -9, "s2_tone": 170, "s2_char": 20, "s2_time": 30 } },
+    { "number": 33, "folder": "Pattern", "name": "Chopped Wash",
+      "values": { "rumble": -2, "preset": "Deep Roll", "duckdepth": 95, "duckrel": 80, "s1_mod": "GATE", "s1_char": 35, "s1_time": 31, "s2_mod": "REVERSE", "s2_level": -4, "s2_tone": 260, "s2_time": 60 } },
+    { "number": 34, "folder": "Pattern", "name": "Rolling Low",
+      "values": { "preset": "Offbeat Pump", "monofreq": 150, "s1_mod": "ROLL", "s1_tone": 220, "s1_char": 35, "s1_time": 6, "s2_mod": "VERB", "s2_level": -9, "s2_tone": 200, "s2_char": 25, "s2_time": 40 } },
+    { "number": 35, "folder": "Pattern", "name": "Octave Roller",
+      "values": { "preset": "Swell", "s1_mod": "ROLL", "s1_tone": 260, "s1_char": 45, "s1_time": 44, "s2_mod": "VERB", "s2_level": -8, "s2_tone": 220, "s2_char": 30, "s2_time": 40 } },
+    { "number": 36, "folder": "Pattern", "name": "Acid Line",
+      "values": { "rumble": 2.5, "preset": "Hypno Echo", "drive": 40, "tilt": 2, "s1_mod": "ROLL", "s1_tone": 700, "s1_char": 85, "s1_time": 81, "s2_mod": "TAPE", "s2_level": -8, "s2_tone": 400, "s2_char": 50, "s2_time": 58 } },
+    { "number": 37, "folder": "Texture", "name": "Backwards",
+      "values": { "rumble": -1.5, "preset": "Industrial", "duckdepth": 100, "duckrel": 40, "s1_mod": "REVERSE", "s1_char": 55, "s1_time": 90, "s2_mod": "FUND", "s2_level": -9, "s2_tone": 170, "s2_char": 20, "s2_time": 30 } },
+    { "number": 38, "folder": "Texture", "name": "Dub Tape",
+      "values": { "rumble": -1.5, "preset": "Kessel", "duckrel": 300, "width": 120, "s1_mod": "TAPE", "s1_tone": 280, "s1_char": 35, "s1_time": 58, "s2_mod": "VERB", "s2_level": -7, "s2_tone": 200, "s2_char": 25, "s2_time": 55 } },
+    { "number": 39, "folder": "Texture", "name": "Worn Tape",
+      "values": { "rumble": -3, "preset": "Sub Heavy", "pump": 40, "drive": 30, "s1_mod": "TAPE", "s1_tone": 350, "s1_char": 90, "s1_time": 42, "s1_grv": true, "s2_mod": "GATE", "s2_level": -6, "s2_char": 45, "s2_time": 94 } }
   ]
 }
